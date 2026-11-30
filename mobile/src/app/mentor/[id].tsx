@@ -46,7 +46,7 @@ export default function MentorProfileScreen() {
   if (loading) return null;
   if (currentUser?.role !== 'mentee') return <Redirect href={currentUser ? '/(tabs)/dashboard' : '/(auth)/welcome'} />;
   if (!mentorResult || mentorResult.id !== id) {
-    return <AppScreen><AppBackButton fallbackRoute="/(tabs)/discover" label="Back to mentors" /><ActivityIndicator accessibilityLabel="Loading mentor profile" color={AppColors.forest} /></AppScreen>;
+    return <AppScreen><AppBackButton fallbackRoute="/(tabs)/discover" label="Back to mentors" /><ActivityIndicator accessibilityLabel="Loading mentor profile" color={AppColors.charcoal} /></AppScreen>;
   }
   const mentor = mentorResult.mentor;
   const loadError = mentorResult.error;
@@ -125,13 +125,13 @@ export default function MentorProfileScreen() {
       </AppCard>
       {active ? (
         <AppCard>
-          <Text style={{ color: AppColors.forest, fontWeight: '800' }}>You are already connected</Text>
+          <Text style={{ color: AppColors.charcoal, fontWeight: '800' }}>You are already connected</Text>
           <Text style={{ color: AppColors.muted, fontSize: 13, lineHeight: 19 }}>Your active mentorship is available in My matches.</Text>
           <AppButton title="View my mentorship" variant="outline" onPress={() => router.push('/mentorship')} />
         </AppCard>
       ) : existingRequest ? (
         <AppCard>
-          <Text style={{ color: AppColors.forest, fontWeight: '800' }}>Your request is pending</Text>
+          <Text style={{ color: AppColors.charcoal, fontWeight: '800' }}>Your request is pending</Text>
           <Text style={{ color: AppColors.muted, fontSize: 13, lineHeight: 19 }}>You can check its status or cancel it from Requests.</Text>
           <AppButton title="View request" variant="outline" onPress={() => router.push('/requests')} />
         </AppCard>
@@ -146,7 +146,7 @@ export default function MentorProfileScreen() {
           <AppField label="Agricultural interests" value={interests} onChangeText={setInterests} placeholder="Crops, livestock, soil health..." multiline maxLength={1000} />
           <AppField label="Mentorship goals" value={goals} onChangeText={setGoals} placeholder="What would you like to learn or achieve?" multiline maxLength={1000} />
           {error ? <ErrorBanner message={error} /> : null}
-          {notice ? <Text accessibilityRole="alert" style={{ color: AppColors.forest, fontSize: 13, lineHeight: 19 }}>{notice}</Text> : null}
+          {notice ? <Text accessibilityRole="alert" style={{ color: AppColors.charcoal, fontSize: 13, lineHeight: 19 }}>{notice}</Text> : null}
           <AppButton title="Send mentorship request" loading={busy || mentorshipLoading} onPress={() => void submit()} />
         </AppCard>
       )}

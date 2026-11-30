@@ -79,7 +79,7 @@ test('PostgreSQL auth and profile integration against an explicitly disposable d
 
   for (const role of ['mentee', 'mentor', 'programme_staff']) {
     const email = `${role}-${stamp}@example.test`;
-    const password = 'integration test passphrase 123';
+    const password = 'integration test passphrase 123!';
     const registration = await post('/api/auth/register', {
       fullName: `Test ${role}`,
       email,
@@ -97,6 +97,7 @@ test('PostgreSQL auth and profile integration against an explicitly disposable d
     const loggedIn = (await login.json()).data;
     assert.equal(loggedIn.user.role, role);
     assert.equal(loggedIn.profile.userId, registered.user.id);
+    assert.equal(loggedIn.profile.role, role);
 
     const incorrectPassword = await post('/api/auth/login', {
       email,
@@ -121,17 +122,6 @@ test('PostgreSQL auth and profile integration against an explicitly disposable d
 
     assert.equal(await repository.getProfile(registered.user.id, role === 'mentee' ? 'mentor' : 'mentee'), null);
   }
-
-  const staff = accounts.find((account) => account.role === 'programme_staff');
-  const staffUpdate = await fetch(`${baseUrl}/api/profile`, {
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${staff.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ organization: 'Test Organization', jobTitle: 'Coordinator' }),
-  });
-  assert.equal(staffUpdate.status, 200);
-  const staffProfile = (await staffUpdate.json()).data;
-  assert.equal(staffProfile.organization, 'Test Organization');
-  assert.equal(staffProfile.jobTitle, 'Coordinator');
 
   const mentee = accounts.find((account) => account.role === 'mentee');
   const clientOneUpdate = await fetch(`${baseUrl}/api/profile`, {

@@ -103,13 +103,6 @@ function createApp(config, {
       next(error);
     }
   });
-  app.post('/api/auth/staff-invitations/consume', requireAuthService, async (request, response, next) => {
-    try {
-      response.status(201).json({ data: await authService.consumeStaffInvitation(request.body) });
-    } catch (error) {
-      next(error);
-    }
-  });
   app.post('/api/auth/login', requireAuthService, async (request, response, next) => {
     try {
       response.json({ data: await authService.login(request.body) });
@@ -177,6 +170,51 @@ function createApp(config, {
           request.auth.user,
           request.params.programmeId,
           request.params.participantId,
+          request.body,
+        ),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get('/api/staff/programmes/:programmeId/eligible-mentors', requireAuthService, authenticate, requireProgrammeService, async (request, response, next) => {
+    try {
+      response.json({
+        data: await programmeService.listEligibleMentors(request.auth.user, request.params.programmeId),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get('/api/staff/programmes/:programmeId/mentor-assignments', requireAuthService, authenticate, requireProgrammeService, async (request, response, next) => {
+    try {
+      response.json({
+        data: await programmeService.listMentorAssignments(request.auth.user, request.params.programmeId),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.post('/api/staff/programmes/:programmeId/mentor-assignments', requireAuthService, authenticate, requireProgrammeService, async (request, response, next) => {
+    try {
+      response.status(201).json({
+        data: await programmeService.createMentorAssignment(
+          request.auth.user,
+          request.params.programmeId,
+          request.body,
+        ),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.patch('/api/staff/programmes/:programmeId/mentor-assignments/:assignmentId', requireAuthService, authenticate, requireProgrammeService, async (request, response, next) => {
+    try {
+      response.json({
+        data: await programmeService.updateMentorAssignment(
+          request.auth.user,
+          request.params.programmeId,
+          request.params.assignmentId,
           request.body,
         ),
       });
@@ -267,13 +305,6 @@ function createApp(config, {
       next(error);
     }
   });
-  app.post('/api/staff/invitations/accept', requireAuthService, authenticate, requireProgrammeService, async (request, response, next) => {
-    try {
-      response.json({ data: await programmeService.acceptInvitation(request.auth.user, request.body) });
-    } catch (error) {
-      next(error);
-    }
-  });
   app.post(
     '/api/profile/image',
     requireAuthService,
@@ -331,6 +362,26 @@ function createApp(config, {
   app.get('/api/mentors/:id', requireAuthService, authenticate, requireMentorshipService, async (request, response, next) => {
     try {
       response.json({ data: await mentorshipService.getMentor(request.auth.user, request.params.id) });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get('/api/mentorship/programme-assignments', requireAuthService, authenticate, requireProgrammeService, async (request, response, next) => {
+    try {
+      response.json({ data: await programmeService.listMyMentorAssignments(request.auth.user) });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.patch('/api/mentorship/programme-assignments/:assignmentId', requireAuthService, authenticate, requireProgrammeService, async (request, response, next) => {
+    try {
+      response.json({
+        data: await programmeService.respondToMentorAssignment(
+          request.auth.user,
+          request.params.assignmentId,
+          request.body,
+        ),
+      });
     } catch (error) {
       next(error);
     }

@@ -17,17 +17,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export const AppColors = {
-  forest: '#1F5139',
-  leaf: '#55A952',
-  lime: '#E4F2E0',
-  cream: '#F7F5EE',
-  paper: '#FFFFFF',
-  ink: '#20382B',
-  muted: '#66766B',
-  line: '#E2E6DC',
-  orange: '#C77A3C',
-  red: '#A84336',
-  paleRed: '#F8E8E4',
+  charcoal: '#164B53',
+  softCream: '#CBB7F2',
+  cream: '#CBD9DC',
+  paper: '#F8FBFC',
+  ink: '#133A41',
+  muted: '#4A6166',
+  line: '#AFC2C6',
+  lime: '#C8F13D',
+  leaf: '#5CCB84',
+  orange: '#C8F13D',
+  red: '#963F35',
+  paleRed: '#F1DEDA',
 };
 
 export function AppScreen({ children, scroll = true, showBrand = true }: PropsWithChildren<{ scroll?: boolean; showBrand?: boolean }>) {
@@ -35,10 +36,10 @@ export function AppScreen({ children, scroll = true, showBrand = true }: PropsWi
     <>
       {showBrand ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 30 }}>
-          <View style={{ width: 27, height: 27, borderRadius: 8, backgroundColor: AppColors.leaf, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: 27, height: 27, borderRadius: 8, backgroundColor: AppColors.charcoal, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ color: AppColors.paper, fontSize: 16, fontWeight: '800' }}>◩</Text>
           </View>
-          <Text style={{ color: AppColors.forest, fontSize: 15, fontWeight: '800' }}>AgriMentor</Text>
+          <Text style={{ color: AppColors.charcoal, fontSize: 15, fontWeight: '800' }}>AgriMentor</Text>
         </View>
       ) : null}
       {children}
@@ -102,7 +103,7 @@ export function AppBackButton({ fallbackRoute, label = 'Back' }: { fallbackRoute
         justifyContent: 'center',
         opacity: pressed ? 0.75 : 1,
       })}>
-      <Text style={{ color: AppColors.forest, fontSize: 22, lineHeight: 24 }}>‹</Text>
+      <Text style={{ color: AppColors.charcoal, fontSize: 22, lineHeight: 24 }}>‹</Text>
     </Pressable>
   );
 }
@@ -134,7 +135,7 @@ export function AppButton({ title, onPress, variant = 'primary', disabled, loadi
         (disabled || loading) && styles.buttonDisabled,
         pressed && !disabled && !loading && styles.buttonPressed,
       ]}>
-      {loading ? <ActivityIndicator color={variant === 'primary' ? AppColors.paper : AppColors.forest} /> : (
+      {loading ? <ActivityIndicator color={variant === 'primary' ? AppColors.paper : AppColors.charcoal} /> : (
         <Text style={[styles.buttonText, styles[`buttonText_${variant}`], compact && styles.buttonTextCompact]}>{title}</Text>
       )}
     </Pressable>
@@ -146,8 +147,8 @@ export function AppField({ label, hint, error, multiline, style, ...props }: Tex
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
-        placeholderTextColor="#8B978E"
-        selectionColor={AppColors.leaf}
+        placeholderTextColor={AppColors.muted}
+        selectionColor={AppColors.charcoal}
         multiline={multiline}
         style={[styles.input, multiline && styles.inputMultiline, error ? styles.inputError : null, style]}
         accessibilityLabel={label}
@@ -209,13 +210,13 @@ const styles = StyleSheet.create({
   screenContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 36, gap: 18, maxWidth: 393, width: '100%', alignSelf: 'center' },
   heading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
   headingText: { flex: 1, gap: 5 },
-  eyebrow: { color: AppColors.leaf, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  eyebrow: { color: AppColors.charcoal, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   title: { color: AppColors.ink, fontSize: 29, lineHeight: 35, fontWeight: '800' },
   subtitle: { color: AppColors.muted, fontSize: 15, lineHeight: 22 },
   card: { backgroundColor: AppColors.paper, borderColor: AppColors.line, borderWidth: 1, borderRadius: 18, padding: 17, gap: 12 },
   button: { minHeight: 48, borderRadius: 13, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, flexDirection: 'row' },
   buttonCompact: { minHeight: 38, paddingHorizontal: 12, borderRadius: 11 },
-  button_primary: { backgroundColor: AppColors.leaf },
+  button_primary: { backgroundColor: AppColors.charcoal },
   button_secondary: { backgroundColor: AppColors.lime },
   button_outline: { backgroundColor: AppColors.paper, borderWidth: 1, borderColor: AppColors.line },
   button_danger: { backgroundColor: AppColors.paleRed },
@@ -223,10 +224,10 @@ const styles = StyleSheet.create({
   buttonText: { fontSize: 15, fontWeight: '700' },
   buttonTextCompact: { fontSize: 13 },
   buttonText_primary: { color: AppColors.paper },
-  buttonText_secondary: { color: AppColors.forest },
-  buttonText_outline: { color: AppColors.forest },
+  buttonText_secondary: { color: AppColors.charcoal },
+  buttonText_outline: { color: AppColors.charcoal },
   buttonText_danger: { color: AppColors.red },
-  buttonText_link: { color: AppColors.leaf },
+  buttonText_link: { color: AppColors.charcoal },
   buttonDisabled: { opacity: 0.55 },
   buttonPressed: { opacity: 0.8, transform: [{ scale: 0.99 }] },
   field: { gap: 7 },
@@ -237,27 +238,27 @@ const styles = StyleSheet.create({
   errorText: { color: AppColors.red, fontSize: 12 },
   hint: { color: AppColors.muted, fontSize: 12, lineHeight: 17 },
   pill: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99 },
-  pill_green: { backgroundColor: AppColors.lime },
-  pill_orange: { backgroundColor: '#F7E8D8' },
-  pill_gray: { backgroundColor: '#ECEEEA' },
+  pill_green: { backgroundColor: AppColors.leaf },
+  pill_orange: { backgroundColor: AppColors.lime },
+  pill_gray: { backgroundColor: '#DCE6E8' },
   pill_red: { backgroundColor: AppColors.paleRed },
   pillText: { fontSize: 11, fontWeight: '800', textTransform: 'capitalize' },
-  pillText_green: { color: AppColors.forest },
-  pillText_orange: { color: '#92511F' },
+  pillText_green: { color: AppColors.charcoal },
+  pillText_orange: { color: AppColors.ink },
   pillText_gray: { color: AppColors.muted },
   pillText_red: { color: AppColors.red },
   choiceChip: { minHeight: 42, borderRadius: 12, borderWidth: 1, borderColor: AppColors.line, backgroundColor: AppColors.paper, paddingHorizontal: 13, alignItems: 'center', justifyContent: 'center' },
-  choiceChipSelected: { backgroundColor: AppColors.lime, borderColor: AppColors.leaf },
+  choiceChipSelected: { backgroundColor: AppColors.softCream, borderColor: AppColors.charcoal },
   choiceChipText: { color: AppColors.ink, fontSize: 13, fontWeight: '700' },
-  choiceChipTextSelected: { color: AppColors.forest },
+  choiceChipTextSelected: { color: AppColors.charcoal },
   sectionTitle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   sectionTitleText: { color: AppColors.ink, fontSize: 17, fontWeight: '800' },
   empty: { alignItems: 'center', padding: 28, gap: 9, backgroundColor: AppColors.paper, borderColor: AppColors.line, borderWidth: 1, borderRadius: 18 },
-  emptyMark: { fontSize: 24, color: AppColors.leaf },
+  emptyMark: { fontSize: 24, color: AppColors.charcoal },
   emptyTitle: { fontSize: 16, fontWeight: '800', color: AppColors.ink, textAlign: 'center' },
   emptyBody: { color: AppColors.muted, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   errorBanner: { backgroundColor: AppColors.paleRed, borderRadius: 12, padding: 12 },
   errorBannerText: { color: AppColors.red, fontSize: 13, lineHeight: 18 },
-  avatar: { backgroundColor: AppColors.lime, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: AppColors.forest, fontWeight: '800' },
+  avatar: { backgroundColor: AppColors.softCream, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: AppColors.charcoal, fontWeight: '800' },
 });

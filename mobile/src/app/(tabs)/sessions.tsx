@@ -253,7 +253,7 @@ export default function SessionsScreen() {
         })}
       </View>
       {error ? <ErrorBanner message={error} /> : null}
-      {notice ? <Text style={{ color: AppColors.forest, fontSize: 13 }}>{notice}</Text> : null}
+      {notice ? <Text style={{ color: AppColors.charcoal, fontSize: 13 }}>{notice}</Text> : null}
       <Text style={{ color: AppColors.muted, fontSize: 11, lineHeight: 16 }}>Avoid including sensitive personal information in session notes.</Text>
     </AppScreen>
   );

@@ -39,23 +39,34 @@ function createMemoryRepository() {
   ]);
   const requests = [];
   const relationships = [];
+  const sharedProgrammePairs = new Set([`${menteeId}:${mentorId}`]);
   const repository = {
-    async listMentors(filters) {
-      return mentors.filter((mentor) => {
+    async listMentors(menteeUserId, filters) {
+      const hasActiveProgrammeMembership = menteeUserId === menteeId;
+      const items = mentors.filter((mentor) => sharedProgrammePairs.has(`${menteeUserId}:${mentor.id}`))
+        .filter((mentor) => {
         const terms = `${mentor.name} ${mentor.location} ${mentor.bio} ${mentor.expertise.join(' ')}`.toLowerCase();
         return (!filters.q || terms.includes(filters.q.toLowerCase()))
           && (!filters.expertise || mentor.expertise.some((item) => item.toLowerCase() === filters.expertise.toLowerCase()))
           && (!filters.location || mentor.location.toLowerCase().includes(filters.location.toLowerCase()));
       });
+      return { mentors: items, hasActiveProgrammeMembership };
     },
-    async getMentor(id) {
-      return mentors.find((mentor) => mentor.id === id) ?? null;
+    async getMentor(menteeUserId, id) {
+      return sharedProgrammePairs.has(`${menteeUserId}:${id}`)
+        ? mentors.find((mentor) => mentor.id === id) ?? null
+        : null;
     },
     async createMentorshipRequest(id, input) {
       const mentor = mentors.find((item) => item.id === input.mentorId);
       if (!mentor) {
         const error = new Error('Mentor not found');
         error.code = 'MENTOR_NOT_FOUND';
+        throw error;
+      }
+      if (!sharedProgrammePairs.has(`${id}:${mentor.id}`)) {
+        const error = new Error('Mentee and Mentor must have active membership in the same programme.');
+        error.code = 'PROGRAMME_SCOPE_REQUIRED';
         throw error;
       }
       if (relationships.filter((item) => item.mentorId === mentor.id && item.status === 'active').length >= mentor.availableSlots) {
@@ -141,10 +152,10 @@ function createMemoryRepository() {
       return relationship;
     },
   };
-  return { repository, requests, relationships };
+  return { repository, requests, relationships, sharedProgrammePairs };
 }
 
-const { repository, requests, relationships } = createMemoryRepository();
+const { repository, requests, relationships, sharedProgrammePairs } = createMemoryRepository();
 const users = new Map([
   ['mentee-token-000000000000000000000000000000000000000000', { id: menteeId, role: 'mentee' }],
   ['second-mentee-token-000000000000000000000000000000000000', { id: secondMenteeId, role: 'mentee' }],
@@ -218,10 +229,28 @@ test('mentor discovery requires authentication and enforces the mentee role', as
   const response = await request('/api/mentors?q=soil&expertise=Soil%20health', { token: menteeToken });
   assert.equal(response.status, 200);
   const { data } = await response.json();
-  assert.equal(data.length, 1);
-  assert.equal(data[0].name, 'Ama Kofi');
-  assert.equal(data[0].imageUrl, 'https://images.example.test/ama.jpg');
-  assert.equal('email' in data[0], false);
+  assert.equal(data.hasActiveProgrammeMembership, true);
+  assert.equal(data.mentors.length, 1);
+  assert.equal(data.mentors[0].name, 'Ama Kofi');
+  assert.equal(data.mentors[0].imageUrl, 'https://images.example.test/ama.jpg');
+  assert.equal('email' in data.mentors[0], false);
+});
+
+test('Mentees without active programme membership do not discover or request unrelated Mentors', async () => {
+  const discovery = await request('/api/mentors', { token: secondMenteeToken });
+  assert.equal(discovery.status, 200);
+  assert.deepEqual((await discovery.json()).data, { mentors: [], hasActiveProgrammeMembership: false });
+
+  const deniedProfile = await request(`/api/mentors/${mentorId}`, { token: secondMenteeToken });
+  assert.equal(deniedProfile.status, 404);
+
+  const requestResult = await request('/api/mentorship/requests', {
+    method: 'POST',
+    token: secondMenteeToken,
+    body: firstRequest,
+  });
+  assert.equal(requestResult.status, 403);
+  assert.equal((await requestResult.json()).error.code, 'PROGRAMME_SCOPE_REQUIRED');
 });
 
 test('mentees can read a mentor profile and invalid IDs receive a client error', async () => {
@@ -307,6 +336,7 @@ test('request submission validates fields, rejects duplicates, and exposes only 
 });
 
 test('only the addressed mentor can accept, and acceptance creates a relationship visible to both users', async () => {
+  sharedProgrammePairs.add(`${secondMenteeId}:${mentorId}`);
   const created = requests[0];
   const wrongMentor = await request(`/api/mentorship/requests/${created.id}`, {
     method: 'PATCH',
@@ -380,6 +410,8 @@ test('either relationship participant can end it, and both participants retain i
 });
 
 test('mentee can cancel a pending request and mentor can decline another request', async () => {
+  sharedProgrammePairs.add(`${menteeId}:${otherMentorId}`);
+  sharedProgrammePairs.add(`${secondMenteeId}:${otherMentorId}`);
   const cancellable = await request('/api/mentorship/requests', {
     method: 'POST',
     token: menteeToken,

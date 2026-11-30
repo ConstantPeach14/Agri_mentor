@@ -139,10 +139,39 @@ async function runConcurrentScopeWriters(pool, writers) {
 async function createProgramme(pool) {
   const programmeId = randomUUID();
   await pool.query('INSERT INTO programmes (id, name) VALUES ($1, $2)', [programmeId, `Test ${programmeId}`]);
+  const staffId = randomUUID();
+  await pool.query(
+    `INSERT INTO users (id, full_name, email, password_hash, role)
+     VALUES ($1, 'Integration Staff', $2, 'unused-test-hash', 'programme_staff')`,
+    [staffId, `${staffId}@example.test`],
+  );
+  await pool.query('INSERT INTO programme_staff_profiles (user_id) VALUES ($1)', [staffId]);
+  await pool.query(
+    `INSERT INTO programme_staff_assignments (programme_id, staff_user_id)
+     VALUES ($1, $2)`,
+    [programmeId, staffId],
+  );
   return programmeId;
 }
 
 async function enrolParticipant(pool, programmeId, userId, role) {
+  if (role === 'mentor') {
+    const staff = await pool.query(
+      `SELECT staff_user_id FROM programme_staff_assignments
+       WHERE programme_id = $1 AND status = 'active'
+       ORDER BY assigned_at LIMIT 1`,
+      [programmeId],
+    );
+    const repository = createPostgresProgrammeRepository(pool);
+    const assignment = await repository.createProgrammeMentorAssignment(
+      staff.rows[0].staff_user_id,
+      programmeId,
+      userId,
+    );
+    const accepted = await repository.respondToMentorProgrammeAssignment(userId, assignment.id, 'accepted');
+    assert.equal(accepted.status, 'accepted');
+    return;
+  }
   await pool.query(
     `INSERT INTO programme_participants (programme_id, participant_user_id, participant_role)
      VALUES ($1, $2, $3)`,
@@ -187,7 +216,11 @@ test('PostgreSQL mentorship migration constraints in an isolated schema', {
       '001_auth_profiles.sql',
       '002_mentorship_requests.sql',
       '003_mentorship_management.sql',
+      '004_relationship_termination_audit.sql',
       '005_programme_oversight.sql',
+      '006_mentor_availability_note.sql',
+      '007_staff_programme_coordination.sql',
+      '008_programme_mentor_assignments.sql',
     ]) {
       const migration = readFileSync(path.resolve(__dirname, `../migrations/${filename}`), 'utf8');
       await withTransaction(pool, (client) => client.query(migration));
@@ -586,12 +619,21 @@ test('PostgreSQL mentorship migration constraints in an isolated schema', {
       const menteeId = mentees[0].id;
       const requestId = randomUUID();
       await enrolParticipant(pool, programmeId, menteeId, 'mentee');
+      const staff = await pool.query(
+        `SELECT staff_user_id FROM programme_staff_assignments
+         WHERE programme_id = $1 AND status = 'active'
+         ORDER BY assigned_at LIMIT 1`,
+        [programmeId],
+      );
+      const pendingAssignment = await createPostgresProgrammeRepository(pool)
+        .createProgrammeMentorAssignment(staff.rows[0].staff_user_id, programmeId, mentor.id);
 
       await runConcurrentScopeWriters(pool, [
         (client) => client.query(
-          `INSERT INTO programme_participants (programme_id, participant_user_id, participant_role)
-           VALUES ($1, $2, 'mentor')`,
-          [programmeId, mentor.id],
+          `UPDATE programme_mentor_assignments
+              SET status = 'accepted', responded_at = now(), responded_by_user_id = $2
+            WHERE id = $1`,
+          [pendingAssignment.id, mentor.id],
         ),
         (client) => client.query(
           `INSERT INTO mentorship_requests (id, mentee_user_id, mentor_user_id, message)
@@ -614,13 +656,22 @@ test('PostgreSQL mentorship migration constraints in an isolated schema', {
       const menteeId = mentees[0].id;
       const requestId = await createRequest(pool, menteeId, mentor.id);
       await enrolParticipant(pool, programmeId, menteeId, 'mentee');
+      const staff = await pool.query(
+        `SELECT staff_user_id FROM programme_staff_assignments
+         WHERE programme_id = $1 AND status = 'active'
+         ORDER BY assigned_at LIMIT 1`,
+        [programmeId],
+      );
+      const pendingAssignment = await createPostgresProgrammeRepository(pool)
+        .createProgrammeMentorAssignment(staff.rows[0].staff_user_id, programmeId, mentor.id);
       const relationshipId = randomUUID();
 
       await runConcurrentScopeWriters(pool, [
         (client) => client.query(
-          `INSERT INTO programme_participants (programme_id, participant_user_id, participant_role)
-           VALUES ($1, $2, 'mentor')`,
-          [programmeId, mentor.id],
+          `UPDATE programme_mentor_assignments
+              SET status = 'accepted', responded_at = now(), responded_by_user_id = $2
+            WHERE id = $1`,
+          [pendingAssignment.id, mentor.id],
         ),
         (client) => acceptWithRelationship(client, requestId, menteeId, mentor.id, relationshipId),
       ]);
@@ -741,11 +792,20 @@ test('PostgreSQL mentorship migration constraints in an isolated schema', {
       const assignedMentee = await repository.assignProgrammeParticipant(
         staffId, programme.id, `${menteeId}@example.test`, 'mentee',
       );
-      const assignedMentor = await repository.assignProgrammeParticipant(
-        staffId, programme.id, `${mentor.id}@example.test`, 'mentor',
+      const pendingMentorAssignment = await repository.createProgrammeMentorAssignment(
+        staffId, programme.id, mentor.id,
+      );
+      const assignedMentor = await repository.respondToMentorProgrammeAssignment(
+        mentor.id, pendingMentorAssignment.id, 'accepted',
       );
       assert.equal(assignedMentee.status, 'active');
-      assert.equal(assignedMentor.status, 'active');
+      assert.equal(assignedMentor.status, 'accepted');
+      const activeMentorMembership = await pool.query(
+        `SELECT status FROM programme_participants
+         WHERE programme_id = $1 AND participant_user_id = $2`,
+        [programme.id, mentor.id],
+      );
+      assert.equal(activeMentorMembership.rows[0].status, 'active');
 
       const requestId = await createRequest(pool, menteeId, mentor.id);
       const relationshipId = await withTransaction(pool, (client) =>

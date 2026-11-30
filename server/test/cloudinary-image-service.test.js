@@ -71,13 +71,30 @@ test('Cloudinary service rejects unsafe URLs and provider failures', async () =>
     config() {},
     uploader: {
       upload_stream(_options, callback) {
-        return { end() { callback(new Error('provider failure')); } };
+        return {
+          end() {
+            const error = new Error('provider failure with sensitive details');
+            error.http_code = 401;
+            error.code = 'UNAUTHORIZED';
+            callback(error);
+          },
+        };
       },
     },
   };
-  await assert.rejects(
-    createCloudinaryImageService(credentials, failingClient)
-      .upload(Buffer.from('image'), { userId: 'user-2', category: 'profile' }),
-    { code: 'IMAGE_UPLOAD_FAILED' },
-  );
+  const originalError = console.error;
+  let logged = '';
+  console.error = (...details) => { logged = JSON.stringify(details); };
+  try {
+    await assert.rejects(
+      createCloudinaryImageService(credentials, failingClient)
+        .upload(Buffer.from('image'), { userId: 'user-2', category: 'profile' }),
+      { code: 'IMAGE_UPLOAD_FAILED' },
+    );
+  } finally {
+    console.error = originalError;
+  }
+  assert.match(logged, /401/);
+  assert.match(logged, /UNAUTHORIZED/);
+  assert.doesNotMatch(logged, /sensitive details/);
 });

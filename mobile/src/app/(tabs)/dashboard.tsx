@@ -90,7 +90,7 @@ export default function HomeScreen() {
   return (
     <AppScreen>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ color: AppColors.forest, fontSize: 13, fontWeight: '900', letterSpacing: 1.4 }}>agriMentor</Text>
+        <Text style={{ color: AppColors.charcoal, fontSize: 13, fontWeight: '900', letterSpacing: 1.4 }}>agriMentor</Text>
         <Pill label={roleName[currentUser.role]} />
       </View>
       <PageHeading eyebrow="Your growing journey" title={`Hello, ${currentUser.name.split(' ')[0]}`} subtitle={profile?.location || 'Your mentorship space is ready.'} right={<Avatar name={currentUser.name} size={48} />} />
@@ -103,9 +103,9 @@ export default function HomeScreen() {
 
       {currentUser.role === 'mentee' ? (
         <>
-          <AppCard style={{ backgroundColor: AppColors.forest, borderColor: AppColors.forest }}>
-            <Text style={{ color: '#DCE9C5', fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>A LITTLE GUIDANCE GOES A LONG WAY</Text>
-            <Text style={{ color: '#FFFFFF', fontSize: 22, lineHeight: 28, fontWeight: '800' }}>Find someone who has grown where you want to go.</Text>
+          <AppCard style={{ backgroundColor: AppColors.charcoal, borderColor: AppColors.charcoal }}>
+            <Text style={{ color: AppColors.lime, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>A LITTLE GUIDANCE GOES A LONG WAY</Text>
+            <Text style={{ color: AppColors.cream, fontSize: 22, lineHeight: 28, fontWeight: '800' }}>Find someone who has grown where you want to go.</Text>
             <AppButton title="Explore mentors  →" variant="secondary" onPress={() => router.push(APP_ROUTES.discover)} />
           </AppCard>
           {mentorshipError ? (
@@ -136,9 +136,9 @@ export default function HomeScreen() {
         </>
       ) : currentUser.role === 'mentor' ? (
         <>
-          <AppCard style={{ backgroundColor: AppColors.forest, borderColor: AppColors.forest }}>
-            <Text style={{ color: '#DCE9C5', fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>YOUR EXPERIENCE CAN OPEN DOORS</Text>
-            <Text style={{ color: '#FFFFFF', fontSize: 22, lineHeight: 28, fontWeight: '800' }}>A thoughtful conversation can change a growing season.</Text>
+          <AppCard style={{ backgroundColor: AppColors.charcoal, borderColor: AppColors.charcoal }}>
+            <Text style={{ color: AppColors.lime, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>YOUR EXPERIENCE CAN OPEN DOORS</Text>
+            <Text style={{ color: AppColors.cream, fontSize: 22, lineHeight: 28, fontWeight: '800' }}>A thoughtful conversation can change a growing season.</Text>
             <AppButton title="Review incoming requests  →" variant="secondary" onPress={() => router.push(APP_ROUTES.requests)} />
           </AppCard>
           {mentorshipError ? (
@@ -169,8 +169,8 @@ export default function HomeScreen() {
         </>
       ) : (
         <>
-          <AppCard style={{ backgroundColor: '#EFF3E7' }}>
-            <Text style={{ color: AppColors.forest, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>PROGRAMME OVERSIGHT</Text>
+          <AppCard style={{ backgroundColor: AppColors.softCream }}>
+            <Text style={{ color: AppColors.charcoal, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>PROGRAMME OVERSIGHT</Text>
             <Text style={{ color: AppColors.ink, fontSize: 20, lineHeight: 27, fontWeight: '800' }}>
               {staffLoading ? 'Loading assigned programmes…' : staffDashboard?.summary.programmeCount
                 ? `${staffDashboard.summary.programmeCount} assigned programme${staffDashboard.summary.programmeCount === 1 ? '' : 's'}`
@@ -209,7 +209,7 @@ export default function HomeScreen() {
             <AppField label="Programme name" value={programmeName} onChangeText={setProgrammeName} placeholder="e.g. Smallholder Growth Cohort" maxLength={160} />
             <AppField label="Description" value={programmeDescription} onChangeText={setProgrammeDescription} placeholder="Purpose and focus of this programme" multiline maxLength={2000} />
             <AppButton title="Create programme" loading={programmeSaving} onPress={() => void createProgramme()} />
-            {programmeNotice ? <Text accessibilityRole="alert" style={{ color: AppColors.forest, fontSize: 13 }}>{programmeNotice}</Text> : null}
+            {programmeNotice ? <Text accessibilityRole="alert" style={{ color: AppColors.charcoal, fontSize: 13 }}>{programmeNotice}</Text> : null}
           </AppCard>
           {staffDashboard ? (
             <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -274,8 +274,8 @@ function ProgressSummary({
 }) {
   const progressPercent = totalMilestones ? Math.round(completedMilestones / totalMilestones * 100) : 0;
   return (
-    <AppCard style={{ backgroundColor: '#EFF3E7' }}>
-      <Text style={{ color: AppColors.forest, fontSize: 15, fontWeight: '800' }}>Progress from your mentorship records</Text>
+    <AppCard style={{ backgroundColor: AppColors.softCream }}>
+      <Text style={{ color: AppColors.charcoal, fontSize: 15, fontWeight: '800' }}>Progress from your mentorship records</Text>
       {loading ? <Text style={{ color: AppColors.muted, fontSize: 13 }}>Loading your saved progress…</Text> : null}
       {!loading && error ? (
         <>
@@ -292,7 +292,7 @@ function ProgressSummary({
           accessibilityRole="progressbar"
           accessibilityLabel="Completed milestones"
           accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
-          style={{ height: 7, backgroundColor: '#D5DEC9', borderRadius: 9, overflow: 'hidden' }}>
+          style={{ height: 7, backgroundColor: AppColors.line, borderRadius: 9, overflow: 'hidden' }}>
           <View style={{ width: `${progressPercent}%`, height: '100%', backgroundColor: AppColors.leaf }} />
         </View>
       ) : null}
@@ -303,7 +303,7 @@ function ProgressSummary({
 function MetricCard({ label, value }: { label: string; value: string }) {
   return (
     <AppCard style={{ flex: 1, alignItems: 'flex-start', padding: 14, gap: 5 }}>
-      <Text style={{ color: AppColors.forest, fontSize: 24, fontWeight: '900' }}>{value}</Text>
+      <Text style={{ color: AppColors.charcoal, fontSize: 24, fontWeight: '900' }}>{value}</Text>
       <Text style={{ color: AppColors.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>
     </AppCard>
   );

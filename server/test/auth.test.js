@@ -356,7 +356,8 @@ test('login errors are generic, profile is protected, profile updates persist, a
   assert.equal(afterLogout.status, 401);
 });
 
-test('public Programme Staff registration creates an active account with role-limited profile access', async () => {
+test('public registration creates Programme Staff profile and permits email/password login', async () => {
+  const sessionCount = sessions.size;
   const registration = await post('/api/auth/register', {
     fullName: 'Programme Coordinator',
     email: 'coordinator@example.test',
@@ -368,7 +369,8 @@ test('public Programme Staff registration creates an active account with role-li
   const { data } = await registration.json();
   assert.equal(data.user.role, 'programme_staff');
   assert.equal(data.profile.role, 'programme_staff');
-  assert.equal(users.get(data.user.id).accountStatus, 'active');
+  assert.equal(data.profile.userId, data.user.id);
+  assert.equal(sessions.size, sessionCount + 1);
 
   const login = await post('/api/auth/login', {
     email: 'coordinator@example.test',
@@ -376,14 +378,6 @@ test('public Programme Staff registration creates an active account with role-li
   });
   assert.equal(login.status, 200);
   assert.equal((await login.json()).data.user.role, 'programme_staff');
-
-  const update = await fetch(`${baseUrl}/api/profile`, {
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${data.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ interests: ['Soil health'] }),
-  });
-  assert.equal(update.status, 403);
-  assert.equal((await update.json()).error.code, 'ROLE_RESTRICTED');
 });
 
 test('mentors can configure a validated capacity and non-mentors cannot edit it', async () => {

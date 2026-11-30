@@ -5,12 +5,6 @@ function programmeNotFound() {
   return new HttpError(404, 'PROGRAMME_NOT_FOUND', 'Programme not found.');
 }
 
-function invalidInvitation() {
-  const error = new Error('Programme invitation is invalid, expired, or already used.');
-  error.code = 'INVITATION_INVALID';
-  return error;
-}
-
 function createPostgresProgrammeRepository(pool) {
   async function requireProgrammeAccess(staffUserId, programmeId) {
     const result = await pool.query(
@@ -25,27 +19,6 @@ function createPostgresProgrammeRepository(pool) {
     );
     if (!result.rows[0]) throw programmeNotFound();
     return result.rows[0];
-  }
-
-  async function consumeInvitation(client, tokenHash, email) {
-    const result = await client.query(
-      `SELECT invitation.id, invitation.programme_id, invitation.email,
-              invitation.expires_at, invitation.expires_at <= now() AS expired,
-              invitation.used_at, invitation.revoked_at,
-              programme.status AS programme_status
-         FROM programme_staff_invitations invitation
-         JOIN programmes programme ON programme.id = invitation.programme_id
-        WHERE invitation.token_hash = $1
-        FOR UPDATE OF invitation`,
-      [tokenHash],
-    );
-    const invitation = result.rows[0];
-    if (!invitation || (email !== null && invitation.email !== email) || invitation.used_at
-      || invitation.revoked_at
-      || invitation.expired || invitation.programme_status !== 'active') {
-      throw invalidInvitation();
-    }
-    return invitation;
   }
 
   async function readMatchProposals(executor, whereSql, values) {
@@ -85,6 +58,45 @@ function createPostgresProgrammeRepository(pool) {
          JOIN mentor_profiles mentor_profile ON mentor_profile.user_id = mentor.id
         WHERE ${whereSql}
         ORDER BY proposal.created_at DESC, proposal.id`,
+      values,
+    );
+    return result.rows;
+  }
+
+  async function readProgrammeMentorAssignments(executor, whereSql, values) {
+    const result = await executor.query(
+      `SELECT assignment.id, assignment.programme_id AS "programmeId",
+              programme.name AS "programmeName", programme.description AS "programmeDescription",
+              programme.status AS "programmeStatus", assignment.mentor_user_id AS "mentorId",
+              mentor.full_name AS "mentorName", mentor_profile.location AS "mentorLocation",
+              mentor_profile.biography AS "mentorBio",
+              mentor_profile.experience_years AS "mentorExperienceYears",
+              mentor_profile.specialisation AS "mentorSpecialisation",
+              mentor_profile.image_url AS "mentorImageUrl",
+              mentor_profile.max_active_mentees AS "mentorCapacity",
+              COALESCE(to_jsonb(mentor_profile)->>'availability_note', '') AS "mentorAvailability",
+              (SELECT count(*)::INTEGER FROM mentorship_relationships relationship
+                WHERE relationship.mentor_user_id = mentor.id AND relationship.status = 'active') AS "mentorActiveMentees",
+              ARRAY(SELECT expertise.name FROM mentor_expertise link
+                    JOIN expertise ON expertise.id = link.expertise_id AND expertise.is_active
+                   WHERE link.mentor_user_id = mentor.id ORDER BY lower(expertise.name)) AS "mentorExpertise",
+              assignment.assigned_by_staff_user_id AS "assignedByStaffUserId",
+              assigned_by.full_name AS "assignedByStaffName", assignment.status,
+              assignment.assigned_at AS "assignedAt", assignment.responded_at AS "respondedAt",
+              assignment.responded_by_user_id AS "respondedByUserId",
+              assignment.cancelled_at AS "cancelledAt",
+              assignment.cancelled_by_staff_user_id AS "cancelledByStaffUserId",
+              assignment.ended_at AS "endedAt",
+              assignment.ended_by_staff_user_id AS "endedByStaffUserId",
+              assignment.updated_at AS "updatedAt"
+         FROM programme_mentor_assignments assignment
+         JOIN programmes programme ON programme.id = assignment.programme_id
+         JOIN users mentor ON mentor.id = assignment.mentor_user_id
+          AND mentor.account_status = 'active'
+         JOIN mentor_profiles mentor_profile ON mentor_profile.user_id = mentor.id
+         JOIN users assigned_by ON assigned_by.id = assignment.assigned_by_staff_user_id
+        WHERE ${whereSql}
+        ORDER BY assignment.assigned_at DESC, assignment.id`,
       values,
     );
     return result.rows;
@@ -668,6 +680,190 @@ function createPostgresProgrammeRepository(pool) {
       };
     },
 
+    async listEligibleProgrammeMentors(staffUserId, programmeId) {
+      await requireProgrammeAccess(staffUserId, programmeId);
+      const result = await pool.query(
+        `SELECT mentor.id, mentor.full_name AS name, profile.location,
+                profile.biography AS bio, profile.image_url AS "imageUrl",
+                profile.experience_years AS "experienceYears",
+                profile.specialisation, profile.max_active_mentees AS "maxActiveMentees",
+                COALESCE(to_jsonb(profile)->>'availability_note', '') AS "availabilityNote",
+                (SELECT count(*)::INTEGER FROM mentorship_relationships relationship
+                  WHERE relationship.mentor_user_id = mentor.id AND relationship.status = 'active') AS "activeMentees",
+                ARRAY(SELECT expertise.name FROM mentor_expertise link
+                      JOIN expertise ON expertise.id = link.expertise_id AND expertise.is_active
+                     WHERE link.mentor_user_id = mentor.id ORDER BY lower(expertise.name)) AS expertise
+           FROM users mentor
+           JOIN mentor_profiles profile ON profile.user_id = mentor.id
+          WHERE mentor.role = 'mentor' AND mentor.account_status = 'active'
+            AND NOT EXISTS (
+              SELECT 1 FROM programme_participants participant
+               WHERE participant.programme_id = $1
+                 AND participant.participant_user_id = mentor.id
+                 AND participant.status = 'active'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM programme_mentor_assignments assignment
+               WHERE assignment.programme_id = $1
+                 AND assignment.mentor_user_id = mentor.id
+                 AND assignment.status IN ('pending', 'accepted')
+            )
+          ORDER BY lower(mentor.full_name), mentor.id`,
+        [programmeId],
+      );
+      return result.rows;
+    },
+
+    async listProgrammeMentorAssignments(staffUserId, programmeId) {
+      await requireProgrammeAccess(staffUserId, programmeId);
+      return readProgrammeMentorAssignments(pool, 'assignment.programme_id = $1', [programmeId]);
+    },
+
+    async createProgrammeMentorAssignment(staffUserId, programmeId, mentorId) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const access = await client.query(
+          `SELECT programme.id
+             FROM programmes programme
+             JOIN programme_staff_assignments staff_assignment
+               ON staff_assignment.programme_id = programme.id
+              AND staff_assignment.staff_user_id = $1 AND staff_assignment.status = 'active'
+             JOIN users mentor ON mentor.id = $3
+              AND mentor.role = 'mentor' AND mentor.account_status = 'active'
+             JOIN mentor_profiles mentor_profile ON mentor_profile.user_id = mentor.id
+            WHERE programme.id = $2 AND programme.status = 'active'
+            FOR UPDATE OF programme, staff_assignment, mentor`,
+          [staffUserId, programmeId, mentorId],
+        );
+        if (!access.rows[0]) {
+          await client.query('COMMIT');
+          return null;
+        }
+        const inserted = await client.query(
+          `INSERT INTO programme_mentor_assignments
+             (id, programme_id, mentor_user_id, assigned_by_staff_user_id, status)
+           VALUES ($1, $2, $3, $4, 'pending')
+           RETURNING id`,
+          [randomUUID(), programmeId, mentorId, staffUserId],
+        );
+        const assignment = await readProgrammeMentorAssignments(
+          client,
+          'assignment.id = $1',
+          [inserted.rows[0].id],
+        );
+        await client.query('COMMIT');
+        return assignment[0] ?? null;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async updateProgrammeMentorAssignment(staffUserId, programmeId, assignmentId, status) {
+      const expectedStatus = status === 'cancelled' ? 'pending' : 'accepted';
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        if (status === 'ended') await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
+        const found = await client.query(
+          `SELECT assignment.status
+             FROM programme_mentor_assignments assignment
+             JOIN programmes programme ON programme.id = assignment.programme_id
+             JOIN programme_staff_assignments staff_assignment
+               ON staff_assignment.programme_id = programme.id
+              AND staff_assignment.staff_user_id = $1 AND staff_assignment.status = 'active'
+            WHERE assignment.id = $2 AND assignment.programme_id = $3
+              AND programme.status = 'active'
+            FOR UPDATE OF assignment, programme, staff_assignment`,
+          [staffUserId, assignmentId, programmeId],
+        );
+        if (!found.rows[0]) {
+          await client.query('COMMIT');
+          return null;
+        }
+        if (found.rows[0].status !== expectedStatus) {
+          const error = new Error(`Only a ${expectedStatus} assignment can be ${status}.`);
+          error.code = status === 'cancelled' ? 'ASSIGNMENT_NOT_PENDING' : 'ASSIGNMENT_NOT_ACCEPTED';
+          throw error;
+        }
+        await client.query(
+          `UPDATE programme_mentor_assignments
+              SET status = $3,
+                  cancelled_at = CASE WHEN $3 = 'cancelled' THEN now() ELSE cancelled_at END,
+                  cancelled_by_staff_user_id = CASE WHEN $3 = 'cancelled' THEN $1 ELSE cancelled_by_staff_user_id END,
+                  ended_at = CASE WHEN $3 = 'ended' THEN now() ELSE ended_at END,
+                  ended_by_staff_user_id = CASE WHEN $3 = 'ended' THEN $1 ELSE ended_by_staff_user_id END
+            WHERE id = $2 AND programme_id = $4`,
+          [staffUserId, assignmentId, status, programmeId],
+        );
+        const assignment = await readProgrammeMentorAssignments(
+          client,
+          'assignment.id = $1',
+          [assignmentId],
+        );
+        await client.query('COMMIT');
+        return assignment[0] ?? null;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async listMentorProgrammeAssignments(mentorId) {
+      return readProgrammeMentorAssignments(pool, 'assignment.mentor_user_id = $1', [mentorId]);
+    },
+
+    async respondToMentorProgrammeAssignment(mentorId, assignmentId, status) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
+        const found = await client.query(
+          `SELECT assignment.status
+             FROM programme_mentor_assignments assignment
+             JOIN programmes programme ON programme.id = assignment.programme_id
+             JOIN users mentor ON mentor.id = assignment.mentor_user_id
+              AND mentor.account_status = 'active'
+            WHERE assignment.id = $1 AND assignment.mentor_user_id = $2
+              AND programme.status = 'active'
+            FOR UPDATE OF assignment, programme, mentor`,
+          [assignmentId, mentorId],
+        );
+        if (!found.rows[0]) {
+          await client.query('COMMIT');
+          return null;
+        }
+        if (found.rows[0].status !== 'pending') {
+          const error = new Error('This programme assignment is no longer pending.');
+          error.code = 'ASSIGNMENT_NOT_PENDING';
+          throw error;
+        }
+        await client.query(
+          `UPDATE programme_mentor_assignments
+              SET status = $3, responded_at = now(), responded_by_user_id = $2
+            WHERE id = $1`,
+          [assignmentId, mentorId, status],
+        );
+        const assignment = await readProgrammeMentorAssignments(
+          client,
+          'assignment.id = $1',
+          [assignmentId],
+        );
+        await client.query('COMMIT');
+        return assignment[0] ?? null;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
     async listProgrammeMatchProposals(staffUserId, programmeId) {
       await requireProgrammeAccess(staffUserId, programmeId);
       return readMatchProposals(pool, 'proposal.programme_id = $1', [programmeId]);
@@ -677,6 +873,7 @@ function createPostgresProgrammeRepository(pool) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
         const relationship = await client.query(
           `SELECT relationship.id
              FROM programmes programme
@@ -859,6 +1056,7 @@ function createPostgresProgrammeRepository(pool) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
         const selected = await client.query(
           `SELECT * FROM programme_match_proposals
             WHERE id = $1 AND $2 = CASE WHEN mentee_user_id = $3 THEN 'mentee' ELSE 'mentor' END
@@ -989,175 +1187,59 @@ function createPostgresProgrammeRepository(pool) {
     },
 
     async updateProgrammeParticipantMembership(staffUserId, programmeId, participantId, status) {
-      const result = await pool.query(
-        `UPDATE programme_participants participant
-            SET status = $4, assigned_by_user_id = $1, updated_at = now()
-           FROM programmes programme
-           JOIN programme_staff_assignments assignment
-             ON assignment.programme_id = programme.id
-            AND assignment.staff_user_id = $1 AND assignment.status = 'active'
-          WHERE participant.programme_id = $2 AND participant.participant_user_id = $3
-            AND participant.programme_id = programme.id AND programme.status = 'active'
-            AND EXISTS (
-              SELECT 1 FROM users account
-               WHERE account.id = participant.participant_user_id
-                 AND account.account_status = 'active'
-            )
-          RETURNING participant.participant_user_id AS id,
-                    participant.participant_role AS role, participant.status`,
-        [staffUserId, programmeId, participantId, status],
-      );
-      return result.rows[0] ?? null;
-    },
-
-    async consumeStaffInvitation({ tokenHash, email, user, session }) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const invitation = await consumeInvitation(client, tokenHash, email);
-        const existing = await client.query(
-          'SELECT id FROM users WHERE lower(email) = $1 FOR UPDATE',
-          [email],
-        );
-        if (existing.rows[0]) throw invalidInvitation();
-        const inserted = await client.query(
-          `INSERT INTO users (id, full_name, email, password_hash, role, account_status, phone)
-           VALUES ($1, $2, $3, $4, 'programme_staff', 'active', $5)
-           RETURNING id, full_name, email, phone, role, account_status, updated_at`,
-          [user.id, user.fullName, email, user.passwordHash, user.phone],
-        );
-        await client.query('INSERT INTO programme_staff_profiles (user_id) VALUES ($1)', [user.id]);
-        await client.query(
-          `INSERT INTO programme_staff_assignments (programme_id, staff_user_id, status)
-           VALUES ($1, $2, 'active')`,
-          [invitation.programme_id, user.id],
-        );
-        await client.query(
-          `INSERT INTO auth_sessions (id, user_id, token_hash, expires_at)
-           VALUES ($1, $2, $3, $4)`,
-          [session.id, session.userId, session.tokenHash, session.expiresAt],
-        );
-        await client.query(
-          `UPDATE programme_staff_invitations
-              SET used_at = now(), used_by_user_id = $2
-            WHERE id = $1`,
-          [invitation.id, user.id],
-        );
-        await client.query('COMMIT');
-        return inserted.rows[0];
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
-
-    async acceptProgrammeInvitation(staffUserId, tokenHash) {
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        const invitation = await consumeInvitation(client, tokenHash, null);
-        const staff = await client.query(
-          `SELECT email FROM users
-            WHERE id = $1 AND role = 'programme_staff' AND account_status = 'active'
-            FOR UPDATE`,
-          [staffUserId],
-        );
-        if (!staff.rows[0] || staff.rows[0].email.toLowerCase() !== invitation.email) throw invalidInvitation();
-        await client.query(
-          `INSERT INTO programme_staff_assignments (programme_id, staff_user_id, status)
-           VALUES ($1, $2, 'active')
-           ON CONFLICT (programme_id, staff_user_id)
-           DO UPDATE SET status = 'active', updated_at = now()`,
-          [invitation.programme_id, staffUserId],
-        );
-        await client.query(
-          `UPDATE programme_staff_invitations
-              SET used_at = now(), used_by_user_id = $2
-            WHERE id = $1`,
-          [invitation.id, staffUserId],
-        );
-        const result = await client.query(
-          `SELECT id, name, description
-             FROM programmes WHERE id = $1`,
-          [invitation.programme_id],
-        );
-        await client.query('COMMIT');
-        return result.rows[0];
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
-
-    async provisionProgrammeInvitation(programmeId, email, tokenHash, expiresAt) {
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        await client.query(
-          `UPDATE programme_staff_invitations
-              SET revoked_at = now()
-            WHERE programme_id = $1 AND email = $2
-              AND used_at IS NULL AND revoked_at IS NULL
-              AND expires_at <= now()`,
-          [programmeId, email],
-        );
-        const result = await client.query(
-          `INSERT INTO programme_staff_invitations
-             (id, programme_id, email, token_hash, expires_at)
-           SELECT $5, programme.id, $2, $3, $4
-             FROM programmes programme
-            WHERE programme.id = $1 AND programme.status = 'active'
-              AND NOT EXISTS (
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
+        const participant = await client.query(
+          `SELECT participant.participant_role AS role
+             FROM programme_participants participant
+             JOIN programmes programme ON programme.id = participant.programme_id
+             JOIN programme_staff_assignments assignment
+               ON assignment.programme_id = programme.id
+              AND assignment.staff_user_id = $1 AND assignment.status = 'active'
+            WHERE participant.programme_id = $2 AND participant.participant_user_id = $3
+              AND programme.status = 'active'
+              AND EXISTS (
                 SELECT 1 FROM users account
-                 WHERE lower(account.email) = $2
-                   AND (account.role <> 'programme_staff' OR account.account_status <> 'active')
+                 WHERE account.id = participant.participant_user_id
+                   AND account.account_status = 'active'
               )
-           RETURNING id`,
-          [programmeId, email, tokenHash, expiresAt, randomUUID()],
+            FOR UPDATE OF participant, programme, assignment`,
+          [staffUserId, programmeId, participantId],
         );
-        if (!result.rows[0]) throw programmeNotFound();
-        await client.query('COMMIT');
-        return result.rows[0].id;
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
-
-    async createProgrammeAndInvitation(programme, email, tokenHash, expiresAt) {
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        const existing = await client.query(
-          `SELECT id FROM users
-            WHERE lower(email) = $1
-              AND (role <> 'programme_staff' OR account_status <> 'active')
-            FOR UPDATE`,
-          [email],
-        );
-        if (existing.rows[0]) {
-          const error = new Error('An invitation cannot be issued to an existing non-staff account.');
-          error.code = 'INVITATION_EMAIL_INELIGIBLE';
+        if (!participant.rows[0]) {
+          await client.query('COMMIT');
+          return null;
+        }
+        if (participant.rows[0].role === 'mentor') {
+          const error = status === 'active'
+            ? new Error('A Mentor can only join a programme by accepting a programme assignment.')
+            : new Error('End the Mentor assignment through programme oversight before changing this membership.');
+          error.code = status === 'active' ? 'MENTOR_ASSIGNMENT_REQUIRED' : 'MENTOR_ASSIGNMENT_MUST_END';
           throw error;
         }
-        const created = await client.query(
-          `INSERT INTO programmes (id, name, description)
-           VALUES ($1, $2, $3) RETURNING id`,
-          [programme.id, programme.name, programme.description],
-        );
-        await client.query(
-          `INSERT INTO programme_staff_invitations (id, programme_id, email, token_hash, expires_at)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [randomUUID(), created.rows[0].id, email, tokenHash, expiresAt],
+
+        const result = await client.query(
+          `UPDATE programme_participants participant
+              SET status = $4, assigned_by_user_id = $1, updated_at = now()
+             FROM programmes programme
+             JOIN programme_staff_assignments assignment
+               ON assignment.programme_id = programme.id
+              AND assignment.staff_user_id = $1 AND assignment.status = 'active'
+            WHERE participant.programme_id = $2 AND participant.participant_user_id = $3
+              AND participant.programme_id = programme.id AND programme.status = 'active'
+              AND EXISTS (
+                SELECT 1 FROM users account
+                 WHERE account.id = participant.participant_user_id
+                   AND account.account_status = 'active'
+              )
+            RETURNING participant.participant_user_id AS id,
+                      participant.participant_role AS role, participant.status`,
+          [staffUserId, programmeId, participantId, status],
         );
         await client.query('COMMIT');
-        return created.rows[0].id;
+        return result.rows[0] ?? null;
       } catch (error) {
         await client.query('ROLLBACK');
         throw error;

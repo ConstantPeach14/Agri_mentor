@@ -24,9 +24,7 @@ if (config.databaseUrl) {
   }));
   const repository = createPostgresAuthRepository(pool);
   const programmeRepository = createPostgresProgrammeRepository(pool);
-  authService = createAuthService(Object.assign(repository, {
-    consumeStaffInvitation: programmeRepository.consumeStaffInvitation,
-  }), {
+  authService = createAuthService(repository, {
     sessionTtlHours: config.sessionTtlHours,
     imageService,
   });

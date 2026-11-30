@@ -106,7 +106,7 @@ export default function DiscoverScreen() {
       </View>
       <View style={{ gap: 10 }}>
         <SectionTitle title="Recommended mentors" />
-        {loading ? <ActivityIndicator accessibilityLabel="Loading mentors" color={AppColors.forest} /> : null}
+        {loading ? <ActivityIndicator accessibilityLabel="Loading mentors" color={AppColors.charcoal} /> : null}
         {error ? (
           <View style={{ gap: 8 }}>
             <ErrorBanner message={error} />
@@ -130,8 +130,8 @@ export default function DiscoverScreen() {
               {mentor.expertise.slice(0, 5).map((topic) => <Pill key={topic} label={topic} tone="gray" />)}
             </View>
             {mentor.experience ? <Text style={{ color: AppColors.muted, fontSize: 12 }}>Experience: {mentor.experience}</Text> : null}
-            <View style={{ backgroundColor: '#EFF3E7', borderRadius: 12, padding: 11, gap: 5 }}>
-              <Text style={{ color: AppColors.forest, fontSize: 12, fontWeight: '800' }}>Why this mentor</Text>
+            <View style={{ backgroundColor: AppColors.softCream, borderRadius: 12, padding: 11, gap: 5 }}>
+              <Text style={{ color: AppColors.charcoal, fontSize: 12, fontWeight: '800' }}>Why this mentor</Text>
               {reasons.map((reason) => <Text key={reason} style={{ color: AppColors.ink, fontSize: 12, lineHeight: 18 }}>• {reason}</Text>)}
             </View>
             <AppButton title="View profile & request" variant="outline" onPress={() => router.push({ pathname: '/mentor/[id]', params: { id: mentor.id } })} />

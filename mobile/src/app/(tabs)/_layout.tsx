@@ -39,9 +39,9 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: AppColors.forest,
+        tabBarActiveTintColor: AppColors.charcoal,
         tabBarInactiveTintColor: AppColors.muted,
-        tabBarStyle: { backgroundColor: '#FFFFFF', borderTopColor: '#E2E6DC', height: 66, paddingTop: 6, paddingBottom: 8 },
+        tabBarStyle: { backgroundColor: AppColors.cream, borderTopColor: AppColors.line, height: 66, paddingTop: 6, paddingBottom: 8 },
         tabBarLabelStyle: { fontSize: 10, fontWeight: '700' },
       }}>
       {(Object.keys(routeMeta) as AppRoute[]).map((name) => {

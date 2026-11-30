@@ -7,21 +7,22 @@ import {
   ImageAssetInput,
   MentorDirectoryProfile,
   MentorSearchFilters,
+  ProgrammeMentorCandidate,
   StaffDashboard,
+  StaffMentorAssignment,
   ProgrammeMatchProposal,
   StaffParticipant,
   StaffParticipantDetail,
   StaffProgramme,
   StaffProgrammeOversight,
-  acceptStaffInvitationWithApi,
   assignStaffParticipantWithApi,
   createStaffProgrammeWithApi,
+  createStaffMentorAssignmentWithApi,
   createMentorshipRequestWithApi,
   createGoalMilestoneWithApi,
   createMentorshipGoalWithApi,
   createMentorshipSessionWithApi,
   deleteAgriculturalImageWithApi,
-  consumeStaffInvitationWithApi,
   endMentorshipRelationshipWithApi,
   getMentorWithApi,
   getStaffDashboardWithApi,
@@ -38,6 +39,9 @@ import {
   listMentorsWithApi,
   listStaffParticipantsWithApi,
   listStaffProgrammesWithApi,
+  listEligibleProgrammeMentorsWithApi,
+  listStaffMentorAssignmentsWithApi,
+  listMyMentorAssignmentsWithApi,
   listMentorshipRelationshipsWithApi,
   listMentorshipRequestsWithApi,
   listMentorshipGoalsWithApi,
@@ -54,6 +58,8 @@ import {
   uploadProfileImageWithApi,
   updateProfileWithApi,
   updateStaffParticipantMembershipWithApi,
+  updateStaffMentorAssignmentWithApi,
+  respondToMentorAssignmentWithApi,
 } from './auth-api';
 import { clearAuthToken, readAuthToken, writeAuthToken } from './auth-storage';
 import {
@@ -82,13 +88,15 @@ type AppContextValue = {
   currentTime: number;
   login: (email: string, password: string) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
-  consumeStaffInvitation: (input: { token: string; name: string; email: string; password: string; phone: string }) => Promise<void>;
-  acceptStaffInvitation: (invitation: string) => Promise<StaffProgramme>;
   createStaffProgramme: (input: { name: string; description: string }) => Promise<void>;
-  assignStaffParticipant: (programmeId: string, input: { email: string; role: 'mentee' | 'mentor' }) => Promise<void>;
+  assignStaffParticipant: (programmeId: string, input: { email: string; role: 'mentee' }) => Promise<void>;
   updateStaffParticipantMembership: (programmeId: string, participantId: string, status: 'active' | 'removed') => Promise<void>;
   getStaffDashboard: () => Promise<StaffDashboard>;
   listStaffProgrammes: () => Promise<StaffProgramme[]>;
+  listEligibleProgrammeMentors: (programmeId: string) => Promise<ProgrammeMentorCandidate[]>;
+  listStaffMentorAssignments: (programmeId: string) => Promise<StaffMentorAssignment[]>;
+  createStaffMentorAssignment: (programmeId: string, mentorId: string) => Promise<StaffMentorAssignment>;
+  updateStaffMentorAssignment: (programmeId: string, assignmentId: string, status: 'cancelled' | 'ended') => Promise<StaffMentorAssignment>;
   listStaffParticipants: (programmeId: string, filters?: { q?: string; role?: 'mentee' | 'mentor'; status?: 'active' | 'removed' | 'all'; page?: number; pageSize?: number }) => Promise<{ items: StaffParticipant[]; page: number; pageSize: number; total: number }>;
   getStaffParticipant: (participantId: string) => Promise<StaffParticipantDetail>;
   getStaffProgrammeOversight: (programmeId: string) => Promise<StaffProgrammeOversight>;
@@ -97,6 +105,8 @@ type AppContextValue = {
   withdrawStaffMatchProposal: (programmeId: string, proposalId: string) => Promise<void>;
   listMatchProposals: () => Promise<ProgrammeMatchProposal[]>;
   respondToMatchProposal: (proposalId: string, response: 'accepted' | 'declined') => Promise<ProgrammeMatchProposal>;
+  listMyMentorAssignments: () => Promise<StaffMentorAssignment[]>;
+  respondToMentorAssignment: (assignmentId: string, status: 'accepted' | 'declined') => Promise<StaffMentorAssignment>;
   createStaffProgrammeSession: (programmeId: string, input: { relationshipId: string; title: string; scheduledAt: string; preparationNotes: string }) => Promise<void>;
   respondToSessionParticipation: (sessionId: string, response: 'attended' | 'missed') => Promise<void>;
   logout: () => Promise<void>;
@@ -217,17 +227,6 @@ export function LocalAppProvider({ children }: PropsWithChildren) {
     setError(null);
   }, []);
 
-  const consumeStaffInvitation = useCallback(async (input: {
-    token: string; name: string; email: string; password: string; phone: string;
-  }) => {
-    const result = await consumeStaffInvitationWithApi(input);
-    await writeAuthToken(result.token);
-    setCurrentTime(Date.now());
-    tokenRef.current = result.token;
-    setAccount(result.account);
-    setError(null);
-  }, []);
-
   const logout = useCallback(async () => {
     const token = tokenRef.current;
     let failure: unknown;
@@ -299,15 +298,19 @@ export function LocalAppProvider({ children }: PropsWithChildren) {
     }
     return token;
   }, [account]);
-  const acceptStaffInvitation = useCallback(async (invitation: string) => {
-    return acceptStaffInvitationWithApi(requireStaffToken(), invitation);
-  }, [requireStaffToken]);
+  const requireMentorToken = useCallback(() => {
+    const token = tokenRef.current;
+    if (!token || account?.user.role !== 'mentor') {
+      throw new Error('Sign in as a Mentor to manage programme assignments.');
+    }
+    return token;
+  }, [account]);
   const createStaffProgramme = useCallback(async (input: { name: string; description: string }) => {
     await createStaffProgrammeWithApi(requireStaffToken(), input);
   }, [requireStaffToken]);
   const assignStaffParticipant = useCallback(async (
     programmeId: string,
-    input: { email: string; role: 'mentee' | 'mentor' },
+    input: { email: string; role: 'mentee' },
   ) => {
     await assignStaffParticipantWithApi(requireStaffToken(), programmeId, input);
   }, [requireStaffToken]);
@@ -320,6 +323,20 @@ export function LocalAppProvider({ children }: PropsWithChildren) {
   }, [requireStaffToken]);
   const getStaffDashboard = useCallback(async () => getStaffDashboardWithApi(requireStaffToken()), [requireStaffToken]);
   const listStaffProgrammes = useCallback(async () => listStaffProgrammesWithApi(requireStaffToken()), [requireStaffToken]);
+  const listEligibleProgrammeMentors = useCallback(async (programmeId: string) => (
+    listEligibleProgrammeMentorsWithApi(requireStaffToken(), programmeId)
+  ), [requireStaffToken]);
+  const listStaffMentorAssignments = useCallback(async (programmeId: string) => (
+    listStaffMentorAssignmentsWithApi(requireStaffToken(), programmeId)
+  ), [requireStaffToken]);
+  const createStaffMentorAssignment = useCallback(async (programmeId: string, mentorId: string) => (
+    createStaffMentorAssignmentWithApi(requireStaffToken(), programmeId, mentorId)
+  ), [requireStaffToken]);
+  const updateStaffMentorAssignment = useCallback(async (
+    programmeId: string,
+    assignmentId: string,
+    status: 'cancelled' | 'ended',
+  ) => updateStaffMentorAssignmentWithApi(requireStaffToken(), programmeId, assignmentId, status), [requireStaffToken]);
   const listStaffParticipants = useCallback(async (
     programmeId: string,
     filters: { q?: string; role?: 'mentee' | 'mentor'; status?: 'active' | 'removed' | 'all'; page?: number; pageSize?: number } = {},
@@ -346,6 +363,13 @@ export function LocalAppProvider({ children }: PropsWithChildren) {
   const respondToMatchProposal = useCallback(async (proposalId: string, response: 'accepted' | 'declined') => (
     respondToMatchProposalWithApi(requireParticipantToken(), proposalId, response)
   ), [requireParticipantToken]);
+  const listMyMentorAssignments = useCallback(async () => (
+    listMyMentorAssignmentsWithApi(requireMentorToken())
+  ), [requireMentorToken]);
+  const respondToMentorAssignment = useCallback(async (
+    assignmentId: string,
+    status: 'accepted' | 'declined',
+  ) => respondToMentorAssignmentWithApi(requireMentorToken(), assignmentId, status), [requireMentorToken]);
   const createStaffProgrammeSession = useCallback(async (
     programmeId: string,
     input: { relationshipId: string; title: string; scheduledAt: string; preparationNotes: string },
@@ -645,13 +669,15 @@ export function LocalAppProvider({ children }: PropsWithChildren) {
       currentUser,
       login,
       register,
-      consumeStaffInvitation,
-      acceptStaffInvitation,
       createStaffProgramme,
       assignStaffParticipant,
       updateStaffParticipantMembership,
       getStaffDashboard,
       listStaffProgrammes,
+      listEligibleProgrammeMentors,
+      listStaffMentorAssignments,
+      createStaffMentorAssignment,
+      updateStaffMentorAssignment,
       listStaffParticipants,
       getStaffParticipant,
       getStaffProgrammeOversight,
@@ -660,6 +686,8 @@ export function LocalAppProvider({ children }: PropsWithChildren) {
       withdrawStaffMatchProposal,
       listMatchProposals,
       respondToMatchProposal,
+      listMyMentorAssignments,
+      respondToMentorAssignment,
       createStaffProgrammeSession,
       respondToSessionParticipation,
       logout,

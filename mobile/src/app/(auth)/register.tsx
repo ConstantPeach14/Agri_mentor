@@ -11,7 +11,7 @@ import { useLocalApp } from '@/lib/local-app-context';
 const roles: { value: UserRole; label: string; detail: string }[] = [
   { value: 'mentee', label: 'Mentee', detail: 'I need a mentor' },
   { value: 'mentor', label: 'Mentor', detail: "I'm a mentor" },
-  { value: 'staff', label: 'Programme Staff', detail: 'Manage agricultural mentorship programmes' },
+  { value: 'staff', label: 'Programme Staff', detail: 'Manage programmes and participants' },
 ];
 
 export default function RegisterScreen() {

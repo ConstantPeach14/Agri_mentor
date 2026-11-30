@@ -336,6 +336,20 @@ function createPostgresAuthRepository(pool) {
       ))
       AND ($3::TEXT IS NULL OR mp.location ILIKE $3)
       AND ($4::INTEGER IS NULL OR COALESCE(mp.experience_years, 0) >= $4)
+      AND EXISTS (
+        SELECT 1
+          FROM programme_participants mentee_membership
+          JOIN programmes programme ON programme.id = mentee_membership.programme_id
+            AND programme.status = 'active'
+          JOIN programme_participants mentor_membership
+            ON mentor_membership.programme_id = mentee_membership.programme_id
+           AND mentor_membership.participant_user_id = mp.user_id
+           AND mentor_membership.participant_role = 'mentor'
+           AND mentor_membership.status = 'active'
+         WHERE mentee_membership.participant_user_id = $5
+           AND mentee_membership.participant_role = 'mentee'
+           AND mentee_membership.status = 'active'
+      )
     GROUP BY u.id, mp.user_id, mp.location, mp.biography, mp.experience_years,
       mp.specialisation, mp.qualifications_summary, mp.image_url,
       mp.max_active_mentees, mp.updated_at,
@@ -516,23 +530,41 @@ function createPostgresAuthRepository(pool) {
       return result.rowCount === 1;
     },
 
-    async listMentors(filters) {
+    async listMentors(menteeId, filters) {
+      const membership = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM programme_participants participant
+           JOIN programmes programme ON programme.id = participant.programme_id
+           WHERE participant.participant_user_id = $1
+             AND participant.participant_role = 'mentee'
+             AND participant.status = 'active'
+             AND programme.status = 'active'
+         ) AS has_active_programme_membership`,
+        [menteeId],
+      );
+      if (!membership.rows[0].has_active_programme_membership) {
+        return { mentors: [], hasActiveProgrammeMembership: false };
+      }
       const result = await pool.query(mentorQuery, [
         filters.q ? `%${filters.q}%` : null,
         filters.expertise ?? null,
         filters.location ? `%${filters.location}%` : null,
         filters.minExperience ?? null,
+        menteeId,
       ]);
-      return result.rows.map(mentorFromRow);
+      return {
+        mentors: result.rows.map(mentorFromRow),
+        hasActiveProgrammeMembership: true,
+      };
     },
 
-    async getMentor(mentorId) {
+    async getMentor(menteeId, mentorId) {
       const result = await pool.query(
         `${mentorQuery.replace(
           'WHERE ($1::TEXT IS NULL',
-          'WHERE u.id = $5 AND ($1::TEXT IS NULL',
+          'WHERE u.id = $6 AND ($1::TEXT IS NULL',
         )}`,
-        [null, null, null, null, mentorId],
+        [null, null, null, null, menteeId, mentorId],
       );
       return result.rows[0] ? mentorFromRow(result.rows[0]) : null;
     },
@@ -541,6 +573,28 @@ function createPostgresAuthRepository(pool) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
+        const sharedProgramme = await client.query(
+          `SELECT 1
+             FROM programme_participants mentee_membership
+             JOIN programmes programme ON programme.id = mentee_membership.programme_id
+              AND programme.status = 'active'
+             JOIN programme_participants mentor_membership
+               ON mentor_membership.programme_id = mentee_membership.programme_id
+              AND mentor_membership.participant_user_id = $2
+              AND mentor_membership.participant_role = 'mentor'
+              AND mentor_membership.status = 'active'
+            WHERE mentee_membership.participant_user_id = $1
+              AND mentee_membership.participant_role = 'mentee'
+              AND mentee_membership.status = 'active'
+            LIMIT 1`,
+          [menteeId, request.mentorId],
+        );
+        if (!sharedProgramme.rows[0]) {
+          const error = new Error('Mentee and Mentor must have active membership in the same programme.');
+          error.code = 'PROGRAMME_SCOPE_REQUIRED';
+          throw error;
+        }
         const mentor = await client.query(
           `SELECT user_id FROM mentor_profiles
            WHERE user_id = $1 FOR SHARE`,
@@ -623,6 +677,7 @@ function createPostgresAuthRepository(pool) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
         const requestOwner = await client.query(
           `SELECT mentee_user_id, mentor_user_id
            FROM mentorship_requests WHERE id = $1`,
@@ -662,6 +717,36 @@ function createPostgresAuthRepository(pool) {
         }
 
         if (status === 'accepted') {
+          const programmeScope = await client.query(
+            `SELECT EXISTS (
+               SELECT 1 FROM programme_requests scope
+               WHERE scope.request_id = $1
+             ) AS has_programme_scope,
+             EXISTS (
+               SELECT 1
+                 FROM programme_requests scope
+                 JOIN programmes programme ON programme.id = scope.programme_id
+                  AND programme.status = 'active'
+                 JOIN programme_participants mentee_membership
+                   ON mentee_membership.programme_id = scope.programme_id
+                  AND mentee_membership.participant_user_id = $2
+                  AND mentee_membership.participant_role = 'mentee'
+                  AND mentee_membership.status = 'active'
+                 JOIN programme_participants mentor_membership
+                   ON mentor_membership.programme_id = scope.programme_id
+                  AND mentor_membership.participant_user_id = $3
+                  AND mentor_membership.participant_role = 'mentor'
+                  AND mentor_membership.status = 'active'
+                WHERE scope.request_id = $1
+             ) AS has_active_programme_scope`,
+            [requestId, locked.rows[0].mentee_user_id, locked.rows[0].mentor_user_id],
+          );
+          if (programmeScope.rows[0].has_programme_scope
+            && !programmeScope.rows[0].has_active_programme_scope) {
+            const error = new Error('This request no longer has shared active programme membership.');
+            error.code = 'PROGRAMME_SCOPE_REQUIRED';
+            throw error;
+          }
           const capacity = await client.query(
             `SELECT mp.max_active_mentees,
               (SELECT count(*)::INTEGER FROM mentorship_relationships r
@@ -799,6 +884,7 @@ function createPostgresAuthRepository(pool) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
         const relationship = await client.query(
           `SELECT id FROM mentorship_relationships
            WHERE id = $1 AND status = 'active'
@@ -831,6 +917,7 @@ function createPostgresAuthRepository(pool) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(734205, 5)');
         const updated = await client.query(
           `UPDATE mentorship_sessions AS s
            SET title = COALESCE($3, s.title),

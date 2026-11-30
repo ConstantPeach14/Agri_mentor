@@ -7,7 +7,7 @@ import { useLocalApp } from '@/lib/local-app-context';
 export default function IndexRoute() {
   const { currentUser, loading, error, retrySessionRestore } = useLocalApp();
   if (loading) {
-    return <View style={styles.loading}><ActivityIndicator color={AppColors.forest} /></View>;
+    return <View style={styles.loading}><ActivityIndicator color={AppColors.charcoal} /></View>;
   }
   if (error) {
     return (

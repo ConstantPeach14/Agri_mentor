@@ -5,7 +5,18 @@ const { createPostgresProgrammeRepository } = require('../src/postgres-programme
 
 const staffId = '51000000-0000-4000-8000-000000000001';
 const programmeId = '52000000-0000-4000-8000-000000000001';
-const tokenHash = 'a'.repeat(64);
+
+test('programme repository exposes no invitation provisioning or acceptance methods', () => {
+  const repository = createPostgresProgrammeRepository({});
+  for (const method of [
+    'consumeStaffInvitation',
+    'acceptProgrammeInvitation',
+    'provisionProgrammeInvitation',
+    'createProgrammeAndInvitation',
+  ]) {
+    assert.equal(repository[method], undefined);
+  }
+});
 
 test('programme repository scopes programme lists and dashboard queries to the session staff id', async () => {
   const queries = [];
@@ -63,8 +74,14 @@ test('programme membership assignment and status changes remain scoped to the si
     async query(sql, values) {
       queries.push({ sql, values });
       if (/SELECT programme\.id/.test(sql)) return { rows: [{ id: programmeId }] };
+      if (/SELECT participant\.participant_role AS role/.test(sql)) {
+        return { rows: [{ role: 'mentee' }] };
+      }
       if (/INSERT INTO programme_participants/.test(sql)) {
         return { rows: [{ id: 'participant-id', role: 'mentee', status: 'active' }] };
+      }
+      if (/UPDATE programme_participants/.test(sql)) {
+        return { rows: [{ id: 'participant-id', role: 'mentee', status: 'removed' }] };
       }
       return { rows: [] };
     },
@@ -99,32 +116,20 @@ test('programme membership assignment and status changes remain scoped to the si
     'removed',
   );
   assert.equal(updated.status, 'removed');
-  const updateQuery = queries.at(-1);
+  const updateQuery = queries.find(({ sql }) => /UPDATE programme_participants/.test(sql));
   assert.deepEqual(updateQuery.values, [staffId, programmeId, 'participant-id', 'removed']);
   assert.match(updateQuery.sql, /assignment\.staff_user_id = \$1/);
   assert.match(updateQuery.sql, /account\.account_status = 'active'/);
 });
 
-test('invitation acceptance locks and consumes one matching programme invitation transactionally', async () => {
+test('general participant updates reject Mentor membership changes without Migration 008', async () => {
   const queries = [];
   const client = {
     async query(sql, values) {
       queries.push({ sql, values });
-      if (/SELECT invitation\.id/.test(sql)) {
-        return {
-          rows: [{
-            id: 'invitation-id',
-            programme_id: programmeId,
-            email: 'staff@example.test',
-            expires_at: new Date(Date.now() + 60_000),
-            used_at: null,
-            revoked_at: null,
-            programme_status: 'active',
-          }],
-        };
+      if (/SELECT participant\.participant_role AS role/.test(sql)) {
+        return { rows: [{ role: 'mentor' }] };
       }
-      if (/SELECT email FROM users/.test(sql)) return { rows: [{ email: 'staff@example.test' }] };
-      if (/SELECT id, name, description/.test(sql)) return { rows: [{ id: programmeId, name: 'Assigned' }] };
       return { rows: [] };
     },
     release() {},
@@ -132,48 +137,71 @@ test('invitation acceptance locks and consumes one matching programme invitation
   const repository = createPostgresProgrammeRepository({
     async connect() { return client; },
   });
-  const result = await repository.acceptProgrammeInvitation('staff-id', tokenHash);
-  assert.equal(result.id, programmeId);
-  const invitationLock = queries.find(({ sql }) => /SELECT invitation\.id/.test(sql));
-  assert.match(invitationLock.sql, /FOR UPDATE OF invitation/);
-  const assignment = queries.find(({ sql }) => /INSERT INTO programme_staff_assignments/.test(sql));
-  assert.deepEqual(assignment.values, [programmeId, 'staff-id']);
-  assert.ok(queries.some(({ sql }) => /SET used_at = now\(\), used_by_user_id = \$2/.test(sql)));
-  assert.ok(queries.some(({ sql }) => sql === 'COMMIT'));
-  assert.equal(invitationLock.values[0], tokenHash);
-  assert.match(invitationLock.sql, /invitation\.revoked_at/);
+
+  for (const [status, code] of [
+    ['active', 'MENTOR_ASSIGNMENT_REQUIRED'],
+    ['removed', 'MENTOR_ASSIGNMENT_MUST_END'],
+  ]) {
+    queries.length = 0;
+    await assert.rejects(
+      repository.updateProgrammeParticipantMembership(staffId, programmeId, 'mentor-id', status),
+      (error) => error.code === code,
+    );
+    assert.ok(queries.some(({ sql }) => /pg_advisory_xact_lock\(734205, 5\)/.test(sql)));
+    assert.ok(queries.some(({ sql, values }) => (
+      /programme_staff_assignments/.test(sql)
+      && /participant\.programme_id = \$2/.test(sql)
+      && values[0] === staffId
+      && values[1] === programmeId
+    )));
+    assert.ok(queries.some(({ sql }) => sql === 'ROLLBACK'));
+    assert.ok(!queries.some(({ sql }) => /UPDATE programme_participants/.test(sql)));
+    assert.ok(!queries.some(({ sql }) => /programme_mentor_assignments/.test(sql)));
+  }
 });
 
-test('expired invitations are revoked transactionally before replacement issuance', async () => {
+test('Mentor acceptance and Staff ending use a transaction and the shared programme-scope lock', async () => {
   const queries = [];
+  let status = 'pending';
   const client = {
     async query(sql, values) {
       queries.push({ sql, values });
-      if (/INSERT INTO programme_staff_invitations/.test(sql)) {
-        return { rows: [{ id: 'replacement-invitation' }] };
+      if (/SELECT assignment\.status/.test(sql)) return { rows: [{ status }] };
+      if (/UPDATE programme_mentor_assignments/.test(sql)) {
+        status = values[2];
+        return { rows: [] };
+      }
+      if (/SELECT assignment\.id, assignment\.programme_id/.test(sql)) {
+        return { rows: [{
+          id: 'assignment-id',
+          programmeId,
+          mentorId: 'mentor-id',
+          status,
+          programmeName: 'Programme',
+        }] };
       }
       return { rows: [] };
     },
     release() {},
   };
-  const repository = createPostgresProgrammeRepository({
-    async connect() { return client; },
-  });
+  const pool = { async connect() { return client; } };
+  const repository = createPostgresProgrammeRepository(pool);
 
-  const invitationId = await repository.provisionProgrammeInvitation(
-    programmeId,
-    'staff@example.test',
-    tokenHash,
-    new Date(Date.now() + 60_000),
-  );
-
-  assert.equal(invitationId, 'replacement-invitation');
+  const accepted = await repository.respondToMentorProgrammeAssignment('mentor-id', 'assignment-id', 'accepted');
+  assert.equal(accepted.status, 'accepted');
   assert.equal(queries[0].sql, 'BEGIN');
-  assert.match(queries[1].sql, /SET revoked_at = now\(\)/);
-  assert.match(queries[1].sql, /expires_at <= now\(\)/);
-  assert.deepEqual(queries[1].values, [programmeId, 'staff@example.test']);
-  assert.match(queries[2].sql, /INSERT INTO programme_staff_invitations/);
-  assert.equal(queries[3].sql, 'COMMIT');
+  assert.match(queries[1].sql, /pg_advisory_xact_lock\(734205, 5\)/);
+  assert.match(queries.find(({ sql }) => /UPDATE programme_mentor_assignments/.test(sql)).sql, /responded_by_user_id = \$2/);
+  assert.equal(queries.at(-1).sql, 'COMMIT');
+
+  queries.length = 0;
+  const ended = await repository.updateProgrammeMentorAssignment(staffId, programmeId, 'assignment-id', 'ended');
+  assert.equal(ended.status, 'ended');
+  assert.equal(queries[0].sql, 'BEGIN');
+  assert.match(queries[1].sql, /pg_advisory_xact_lock\(734205, 5\)/);
+  assert.match(queries.find(({ sql }) => /SELECT assignment\.status/.test(sql)).sql, /assignment\.programme_id = \$3/);
+  assert.match(queries.find(({ sql }) => /UPDATE programme_mentor_assignments/.test(sql)).sql, /programme_id = \$4/);
+  assert.equal(queries.at(-1).sql, 'COMMIT');
 });
 
 test('dashboard aggregates and recent activity exclude inactive participant accounts', async () => {
@@ -224,7 +252,24 @@ test('every Staff oversight query excludes inactive accounts for both participan
   const oversightQueries = queries.slice(1);
   assert.equal(oversightQueries.length, 5);
   for (const { sql } of oversightQueries) {
-    assert.match(sql, /mentee\.account_status = 'active'/);
     assert.match(sql, /mentor\.account_status = 'active'/);
+    assert.match(sql, /mentee\.account_status = 'active'/);
   }
+});
+
+test('programme oversight remains available while optional Mentor-assignment migration is unapplied', async () => {
+  const pool = {
+    async query(sql) {
+      if (/programme\.status = 'active'/.test(sql) && /programme_staff_assignments/.test(sql)) {
+        return { rows: [{ id: programmeId, name: 'Assigned', description: '', status: 'active' }] };
+      }
+      if (/programme_mentor_assignments/.test(sql)) {
+        throw Object.assign(new Error('relation "programme_mentor_assignments" does not exist'), { code: '42P01' });
+      }
+      return { rows: [] };
+    },
+  };
+  const repository = createPostgresProgrammeRepository(pool);
+
+  await assert.doesNotReject(repository.getProgrammeOversight(staffId, programmeId));
 });

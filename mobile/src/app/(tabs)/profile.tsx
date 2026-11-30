@@ -234,7 +234,7 @@ function ProfileEditor({ profile, name, email, phone, role }: { profile: LocalPr
         <AppButton title="Photo" compact variant="outline" loading={imageBusy} onPress={() => void uploadSelectedImage('profile')} />
       </AppCard>
       <AppCard>
-        <Text className="text-lg font-bold text-[#20382B]">Agricultural images</Text>
+        <Text style={{ color: AppColors.ink, fontSize: 18, fontWeight: '700' }}>Agricultural images</Text>
         <Text style={{ color: AppColors.muted, fontSize: 12, lineHeight: 18 }}>
           Share farm and crop images with your account. Uploads require sign-in; delivery uses public HTTPS image URLs.
         </Text>
@@ -312,7 +312,7 @@ function ProfileEditor({ profile, name, email, phone, role }: { profile: LocalPr
               </>
             )}
             {error ? <ErrorBanner message={error} /> : null}
-            {notice ? <Text style={{ color: AppColors.forest, fontSize: 13 }}>{notice}</Text> : null}
+            {notice ? <Text style={{ color: AppColors.charcoal, fontSize: 13 }}>{notice}</Text> : null}
             <AppButton title="Save profile" loading={busy} onPress={() => void save()} />
             {!completionMessage ? (
               <AppButton
@@ -356,18 +356,20 @@ function ProfileEditor({ profile, name, email, phone, role }: { profile: LocalPr
               </>
             )}
             {error ? <ErrorBanner message={error} /> : null}
-            {notice ? <Text accessibilityRole="alert" style={{ color: AppColors.forest, fontSize: 13 }}>{notice}</Text> : null}
+            {notice ? <Text accessibilityRole="alert" style={{ color: AppColors.charcoal, fontSize: 13 }}>{notice}</Text> : null}
             <AppButton title="Edit Profile" variant="outline" onPress={() => setEditing(true)} />
           </>
         )}
       </AppCard>
-      <AppCard style={{ backgroundColor: '#EFF3E7' }}>
-        <Text style={{ color: AppColors.forest, fontWeight: '800' }}>Account security</Text>
+      <AppCard style={{ backgroundColor: AppColors.softCream }}>
+        <Text style={{ color: AppColors.charcoal, fontWeight: '800' }}>Account security</Text>
         <Text style={{ color: AppColors.muted, fontSize: 12, lineHeight: 18 }}>
           Your account is managed by the agriMentor service. Programme staff access is limited to specifically assigned programmes.
         </Text>
         {role === 'staff' ? (
-          <AppButton title="Accept another programme invitation" variant="outline" onPress={() => router.push('/(auth)/staff-invite')} />
+          <Text style={{ color: AppColors.muted, fontSize: 12, lineHeight: 18 }}>
+            Programme access is limited to the programmes assigned to your account.
+          </Text>
         ) : null}
         <AppButton title="Sign out" variant="secondary" onPress={() => void logoutNow()} />
       </AppCard>

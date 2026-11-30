@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const { createHash } = require('node:crypto');
 const { after, before, test } = require('node:test');
 
 const { createApp } = require('../src/app');
@@ -14,14 +13,35 @@ const unrelatedProgrammeId = '52000000-0000-4000-8000-000000000002';
 const participantId = '53000000-0000-4000-8000-000000000001';
 const menteeId = '54000000-0000-4000-8000-000000000001';
 const mentorId = '54000000-0000-4000-8000-000000000002';
-const validInvitationToken = 'valid-invitation-token-012345678901234567890';
-const validInvitationHash = createHash('sha256').update(validInvitationToken).digest('hex');
+const otherMentorId = '54000000-0000-4000-8000-000000000003';
+const mentorParticipantId = '53000000-0000-4000-8000-000000000002';
+const proposalId = '55000000-0000-4000-8000-000000000001';
+const assignmentId = '57000000-0000-4000-8000-000000000001';
+const staffOnlyRequests = [
+  { path: '/api/staff/dashboard' },
+  { path: '/api/staff/programmes' },
+  { path: '/api/staff/programmes', options: { method: 'POST', body: JSON.stringify({ name: 'New programme' }) } },
+  { path: `/api/staff/programmes/${programmeId}/participants`, options: { method: 'POST', body: JSON.stringify({ email: 'grower@example.test', role: 'mentee' }) } },
+  { path: `/api/staff/programmes/${programmeId}/participants/${participantId}`, options: { method: 'PATCH', body: JSON.stringify({ status: 'removed' }) } },
+  { path: `/api/staff/programmes/${programmeId}/eligible-mentors` },
+  { path: `/api/staff/programmes/${programmeId}/mentor-assignments` },
+  { path: `/api/staff/programmes/${programmeId}/mentor-assignments`, options: { method: 'POST', body: JSON.stringify({ mentorId }) } },
+  { path: `/api/staff/programmes/${programmeId}/mentor-assignments/${assignmentId}`, options: { method: 'PATCH', body: JSON.stringify({ status: 'cancelled' }) } },
+  { path: `/api/staff/programmes/${programmeId}/match-proposals` },
+  { path: `/api/staff/programmes/${programmeId}/match-proposals`, options: { method: 'POST', body: JSON.stringify({ menteeId, mentorId }) } },
+  { path: `/api/staff/programmes/${programmeId}/match-proposals/${proposalId}`, options: { method: 'PATCH', body: JSON.stringify({ status: 'withdrawn' }) } },
+  { path: `/api/staff/programmes/${programmeId}/sessions`, options: { method: 'POST', body: JSON.stringify({}) } },
+  { path: `/api/staff/programmes/${programmeId}/participants` },
+  { path: `/api/staff/participants/${participantId}` },
+  { path: `/api/staff/programmes/${programmeId}/oversight` },
+];
 
 const identities = {
   'staff-token': { id: staffId, role: 'programme_staff' },
   'other-staff-token': { id: otherStaffId, role: 'programme_staff' },
   'mentee-token': { id: '54000000-0000-4000-8000-000000000001', role: 'mentee' },
   'mentor-token': { id: '54000000-0000-4000-8000-000000000002', role: 'mentor' },
+  'other-mentor-token': { id: otherMentorId, role: 'mentor' },
 };
 
 const assignedProgrammeIds = new Map([
@@ -31,6 +51,10 @@ const assignedProgrammeIds = new Map([
 const createdProgrammes = [];
 const participantMembershipChanges = [];
 const matchProposals = new Map();
+const mentorAssignments = new Map();
+const activatedMentorMemberships = new Set();
+let activeWorkPreventsAssignmentEnd = false;
+let nextAssignmentNumber = 1;
 const repository = {
   async createProgrammeForStaff(userId, input) {
     const programme = { id: `created-${createdProgrammes.length + 1}`, ...input };
@@ -48,9 +72,81 @@ const repository = {
     return { id: participantId, role, status: 'active' };
   },
   async updateProgrammeParticipantMembership(userId, targetProgrammeId, id, status) {
-    if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId) || id !== participantId) return null;
+    if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId)) return null;
+    if (id === mentorParticipantId) {
+      const code = status === 'active' ? 'MENTOR_ASSIGNMENT_REQUIRED' : 'MENTOR_ASSIGNMENT_MUST_END';
+      throw Object.assign(new Error('Mentor membership changes require the assignment workflow.'), { code });
+    }
+    if (id !== participantId) return null;
     participantMembershipChanges.push({ userId, targetProgrammeId, id, status });
     return { id, role: 'mentee', status };
+  },
+  async listEligibleProgrammeMentors(userId, targetProgrammeId) {
+    if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId)) {
+      throw new HttpError(404, 'PROGRAMME_NOT_FOUND', 'Programme not found.');
+    }
+    return [{ id: mentorId, name: 'Available Mentor' }, { id: otherMentorId, name: 'Other Mentor' }];
+  },
+  async listProgrammeMentorAssignments(userId, targetProgrammeId) {
+    if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId)) {
+      throw new HttpError(404, 'PROGRAMME_NOT_FOUND', 'Programme not found.');
+    }
+    return [...mentorAssignments.values()].filter((item) => item.programmeId === targetProgrammeId);
+  },
+  async createProgrammeMentorAssignment(userId, targetProgrammeId, targetMentorId) {
+    if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId)) {
+      throw new HttpError(404, 'PROGRAMME_NOT_FOUND', 'Programme not found.');
+    }
+    if ([...mentorAssignments.values()].some((item) => (
+      item.programmeId === targetProgrammeId && item.mentorId === targetMentorId
+      && ['pending', 'accepted'].includes(item.status)
+    ))) {
+      throw Object.assign(new Error('Duplicate assignment'), { code: '23505', constraint: 'programme_mentor_assignment_pair_open_unique' });
+    }
+    const assignment = {
+      id: `57000000-0000-4000-8000-${String(nextAssignmentNumber++).padStart(12, '0')}`,
+      programmeId: targetProgrammeId,
+      mentorId: targetMentorId,
+      mentorName: targetMentorId === mentorId ? 'Assigned Mentor' : 'Other Mentor',
+      assignedByStaffUserId: userId,
+      assignedByStaffName: 'Programme Staff',
+      status: 'pending',
+      assignedAt: new Date().toISOString(),
+      respondedAt: null,
+    };
+    mentorAssignments.set(assignment.id, assignment);
+    return assignment;
+  },
+  async updateProgrammeMentorAssignment(userId, targetProgrammeId, id, status) {
+    if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId)) {
+      throw new HttpError(404, 'PROGRAMME_NOT_FOUND', 'Programme not found.');
+    }
+    const assignment = mentorAssignments.get(id);
+    if (!assignment || assignment.programmeId !== targetProgrammeId) return null;
+    const expected = status === 'cancelled' ? 'pending' : 'accepted';
+    if (assignment.status !== expected) {
+      throw Object.assign(new Error('Wrong status'), { code: status === 'cancelled' ? 'ASSIGNMENT_NOT_PENDING' : 'ASSIGNMENT_NOT_ACCEPTED' });
+    }
+    if (status === 'ended' && activeWorkPreventsAssignmentEnd) {
+      throw Object.assign(new Error('Active work'), { constraint: 'programme_mentor_assignment_has_active_work' });
+    }
+    assignment.status = status;
+    if (status === 'ended') activatedMentorMemberships.delete(`${targetProgrammeId}:${assignment.mentorId}`);
+    return assignment;
+  },
+  async listMentorProgrammeAssignments(userId) {
+    return [...mentorAssignments.values()].filter((item) => item.mentorId === userId);
+  },
+  async respondToMentorProgrammeAssignment(userId, id, status) {
+    const assignment = mentorAssignments.get(id);
+    if (!assignment || assignment.mentorId !== userId) return null;
+    if (assignment.status !== 'pending') {
+      throw Object.assign(new Error('Already responded'), { code: 'ASSIGNMENT_NOT_PENDING' });
+    }
+    assignment.status = status;
+    assignment.respondedAt = new Date().toISOString();
+    if (status === 'accepted') activatedMentorMemberships.add(`${assignment.programmeId}:${userId}`);
+    return assignment;
   },
   async listProgrammeMatchProposals(userId, targetProgrammeId) {
     if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId)) {
@@ -119,15 +215,7 @@ const repository = {
     if (!(assignedProgrammeIds.get(userId) ?? new Set()).has(targetProgrammeId)) {
       throw new HttpError(404, 'PROGRAMME_NOT_FOUND', 'Programme not found.');
     }
-    return { programme: { id: targetProgrammeId }, requests: [], relationships: [], sessions: [], goals: [] };
-  },
-  async acceptProgrammeInvitation(userId, token) {
-    if (userId !== staffId || token !== validInvitationHash) {
-      const error = new Error('invalid invitation');
-      error.code = 'INVITATION_INVALID';
-      throw error;
-    }
-    return { id: programmeId, name: 'Assigned programme' };
+    return { programme: { id: targetProgrammeId }, requests: [], relationships: [], sessions: [], goals: [], mentorAssignments: [] };
   },
 };
 
@@ -136,9 +224,6 @@ const authService = {
     const user = identities[token];
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sign in to continue.');
     return { user };
-  },
-  async consumeStaffInvitation() {
-    throw new HttpError(400, 'INVITATION_INVALID', 'This invitation is invalid, expired, or already used.');
   },
 };
 const mentorshipService = createMentorshipService({});
@@ -171,25 +256,17 @@ async function request(path, token, options = {}) {
   });
 }
 
+test('unauthenticated requests are rejected from every Staff-only route', async () => {
+  for (const { path, options } of staffOnlyRequests) {
+    const response = await request(path, null, options);
+    assert.equal(response.status, 401, path);
+    assert.equal((await response.json()).error.code, 'UNAUTHENTICATED', path);
+  }
+});
+
 test('direct API blocks Mentees and Mentors from all Staff endpoints', async () => {
-  const paths = [
-    { path: '/api/staff/dashboard' },
-    { path: '/api/staff/programmes' },
-    { path: '/api/staff/programmes', options: { method: 'POST', body: JSON.stringify({ name: 'New programme' }) } },
-    { path: `/api/staff/programmes/${programmeId}/participants`, options: { method: 'POST', body: JSON.stringify({ email: 'grower@example.test', role: 'mentee' }) } },
-    { path: `/api/staff/programmes/${programmeId}/participants/${participantId}`, options: { method: 'PATCH', body: JSON.stringify({ status: 'removed' }) } },
-    { path: `/api/staff/programmes/${programmeId}/match-proposals` },
-    { path: `/api/staff/programmes/${programmeId}/match-proposals`, options: { method: 'POST', body: JSON.stringify({ menteeId, mentorId }) } },
-    { path: `/api/staff/programmes/${programmeId}/participants` },
-    { path: `/api/staff/participants/${participantId}` },
-    { path: `/api/staff/programmes/${programmeId}/oversight` },
-    {
-      path: '/api/staff/invitations/accept',
-      options: { method: 'POST', body: JSON.stringify({ token: validInvitationToken }) },
-    },
-  ];
   for (const token of ['mentee-token', 'mentor-token']) {
-    for (const { path, options } of paths) {
+    for (const { path, options } of staffOnlyRequests) {
       const response = await request(path, token, options);
       assert.equal(response.status, 403, `${token} ${path}`);
       assert.equal((await response.json()).error.code, 'ROLE_RESTRICTED');
@@ -234,6 +311,33 @@ test('Programme Staff can explicitly assign and remove participants only within 
   assert.equal(removed.status, 200);
   assert.equal((await removed.json()).data.status, 'removed');
 
+  const reactivated = await request(`/api/staff/programmes/${programmeId}/participants/${participantId}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'active' }),
+  });
+  assert.equal(reactivated.status, 200);
+  assert.equal((await reactivated.json()).data.status, 'active');
+
+  const mentorReactivated = await request(`/api/staff/programmes/${programmeId}/participants/${mentorParticipantId}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'active' }),
+  });
+  assert.equal(mentorReactivated.status, 409);
+  assert.equal((await mentorReactivated.json()).error.code, 'MENTOR_ASSIGNMENT_REQUIRED');
+
+  const mentorRemoved = await request(`/api/staff/programmes/${programmeId}/participants/${mentorParticipantId}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'removed' }),
+  });
+  assert.equal(mentorRemoved.status, 409);
+  assert.equal((await mentorRemoved.json()).error.code, 'MENTOR_ASSIGNMENT_MUST_END');
+
+  const unrelatedMembershipUpdate = await request(`/api/staff/programmes/${unrelatedProgrammeId}/participants/${participantId}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'removed' }),
+  });
+  assert.equal(unrelatedMembershipUpdate.status, 404);
+
   const unrelated = await request(`/api/staff/programmes/${unrelatedProgrammeId}/participants`, 'staff-token', {
     method: 'POST',
     body: JSON.stringify({ email: 'grower@example.test', role: 'mentee' }),
@@ -245,6 +349,98 @@ test('Programme Staff can explicitly assign and remove participants only within 
     body: JSON.stringify({ email: 'grower@example.test', role: 'programme_staff' }),
   });
   assert.equal(invalidRole.status, 400);
+
+  const directMentor = await request(`/api/staff/programmes/${programmeId}/participants`, 'staff-token', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'mentor@example.test', role: 'mentor' }),
+  });
+  assert.equal(directMentor.status, 400);
+});
+
+test('mentor assignments are scoped, require Mentor consent, and preserve safe lifecycle transitions', async () => {
+  const unauthenticated = await request('/api/mentorship/programme-assignments', null);
+  assert.equal(unauthenticated.status, 401);
+  const staffDenied = await request('/api/mentorship/programme-assignments', 'staff-token');
+  assert.equal(staffDenied.status, 403);
+  const menteeDenied = await request('/api/mentorship/programme-assignments', 'mentee-token');
+  assert.equal(menteeDenied.status, 403);
+
+  const eligible = await request(`/api/staff/programmes/${programmeId}/eligible-mentors`, 'staff-token');
+  assert.deepEqual((await eligible.json()).data.map((item) => item.id), [mentorId, otherMentorId]);
+
+  const created = await request(`/api/staff/programmes/${programmeId}/mentor-assignments`, 'staff-token', {
+    method: 'POST',
+    body: JSON.stringify({ mentorId }),
+  });
+  assert.equal(created.status, 201);
+  const pending = (await created.json()).data;
+  assert.equal(pending.status, 'pending');
+
+  const endPending = await request(`/api/staff/programmes/${programmeId}/mentor-assignments/${pending.id}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'ended' }),
+  });
+  assert.equal(endPending.status, 409);
+
+  const unrelatedStaff = await request(`/api/staff/programmes/${unrelatedProgrammeId}/mentor-assignments`, 'staff-token');
+  assert.equal(unrelatedStaff.status, 404);
+  const otherMentorList = await request('/api/mentorship/programme-assignments', 'other-mentor-token');
+  assert.deepEqual((await otherMentorList.json()).data, []);
+  const wrongMentorResponse = await request(`/api/mentorship/programme-assignments/${pending.id}`, 'other-mentor-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'accepted' }),
+  });
+  assert.equal(wrongMentorResponse.status, 404);
+  const menteeResponse = await request(`/api/mentorship/programme-assignments/${pending.id}`, 'mentee-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'accepted' }),
+  });
+  assert.equal(menteeResponse.status, 403);
+
+  const mentorList = await request('/api/mentorship/programme-assignments', 'mentor-token');
+  assert.deepEqual((await mentorList.json()).data.map((item) => item.id), [pending.id]);
+  const acceptedResponse = await request(`/api/mentorship/programme-assignments/${pending.id}`, 'mentor-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'accepted' }),
+  });
+  assert.equal((await acceptedResponse.json()).data.status, 'accepted');
+  assert.equal(activatedMentorMemberships.has(`${programmeId}:${mentorId}`), true);
+  const repeatedResponse = await request(`/api/mentorship/programme-assignments/${pending.id}`, 'mentor-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'declined' }),
+  });
+  assert.equal(repeatedResponse.status, 409);
+
+  activeWorkPreventsAssignmentEnd = true;
+  const blockedEnd = await request(`/api/staff/programmes/${programmeId}/mentor-assignments/${pending.id}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'ended' }),
+  });
+  assert.equal(blockedEnd.status, 409);
+  assert.equal((await blockedEnd.json()).error.code, 'MENTOR_ASSIGNMENT_HAS_ACTIVE_WORK');
+  activeWorkPreventsAssignmentEnd = false;
+  const ended = await request(`/api/staff/programmes/${programmeId}/mentor-assignments/${pending.id}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'ended' }),
+  });
+  assert.equal((await ended.json()).data.status, 'ended');
+  assert.equal(activatedMentorMemberships.has(`${programmeId}:${mentorId}`), false);
+  const repeatedEnd = await request(`/api/staff/programmes/${programmeId}/mentor-assignments/${pending.id}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'ended' }),
+  });
+  assert.equal(repeatedEnd.status, 409);
+
+  const cancelledPending = await request(`/api/staff/programmes/${programmeId}/mentor-assignments`, 'staff-token', {
+    method: 'POST',
+    body: JSON.stringify({ mentorId: otherMentorId }),
+  });
+  const cancelId = (await cancelledPending.json()).data.id;
+  const cancelled = await request(`/api/staff/programmes/${programmeId}/mentor-assignments/${cancelId}`, 'staff-token', {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'cancelled' }),
+  });
+  assert.equal((await cancelled.json()).data.status, 'cancelled');
 });
 
 test('Staff coordinates a proposal and only both named participants can activate the mentorship', async () => {
@@ -321,20 +517,6 @@ test('Staff list pagination and filters are validated through the direct API', a
   assert.equal(invalid.status, 400);
 });
 
-test('new Staff invitation consumption is handled only by the authentication endpoint', async () => {
-  const response = await request('/api/auth/staff-invitations/consume', null, {
-    method: 'POST',
-    body: JSON.stringify({}),
-  });
-  assert.equal(response.status, 400);
-  assert.equal((await response.json()).error.code, 'INVITATION_INVALID');
-  const oldRoute = await request('/api/staff/invitations/consume', null, {
-    method: 'POST',
-    body: JSON.stringify({}),
-  });
-  assert.equal(oldRoute.status, 404);
-});
-
 test('only missing programme scope tables are reported as an unapplied programme migration', async () => {
   for (const error of [
     Object.assign(new Error('relation "programme_staff_assignments" does not exist'), { code: '42P01' }),
@@ -365,24 +547,24 @@ test('only missing programme scope tables are reported as an unapplied programme
   }
 });
 
-test('Staff invitation acceptance hashes tokens and rejects malformed, expired or reused invitations', async () => {
-  const malformed = await request('/api/staff/invitations/accept', 'staff-token', {
-    method: 'POST',
-    body: JSON.stringify({ token: 'bad' }),
+test('Mentor assignment operations report a clear configuration error when Migration 008 is missing', async () => {
+  const missingAssignments = Object.assign(
+    new Error('relation "programme_mentor_assignments" does not exist'),
+    { code: '42P01' },
+  );
+  const service = createProgrammeService({
+    async listEligibleProgrammeMentors() { throw missingAssignments; },
+    async listProgrammeMentorAssignments() { throw missingAssignments; },
   });
-  assert.equal(malformed.status, 400);
-  const accepted = await request('/api/staff/invitations/accept', 'staff-token', {
-    method: 'POST',
-    body: JSON.stringify({ token: validInvitationToken }),
-  });
-  assert.equal(accepted.status, 200);
-  assert.equal((await accepted.json()).data.id, programmeId);
-  const invalid = await request('/api/staff/invitations/accept', 'other-staff-token', {
-    method: 'POST',
-    body: JSON.stringify({ token: validInvitationToken }),
-  });
-  assert.equal(invalid.status, 400);
-  assert.equal((await invalid.json()).error.code, 'INVITATION_INVALID');
+  const staff = { id: staffId, role: 'programme_staff' };
+
+  for (const operation of ['listEligibleMentors', 'listMentorAssignments']) {
+    await assert.rejects(service[operation](staff, programmeId), (error) => {
+      assert.equal(error.status, 503);
+      assert.equal(error.code, 'PROGRAMME_NOT_CONFIGURED');
+      return true;
+    });
+  }
 });
 
 test('Staff oversight endpoints are read-only and cannot accept participant requests', async () => {

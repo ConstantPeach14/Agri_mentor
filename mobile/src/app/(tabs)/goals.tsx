@@ -5,6 +5,7 @@ import { Text, View } from 'react-native';
 import { AppBackButton, AppButton, AppCard, AppChoiceChip, AppColors, AppField, AppScreen, EmptyState, ErrorBanner, PageHeading, Pill, SectionTitle } from '@/components/app-ui';
 import { useLocalApp } from '@/lib/local-app-context';
 import { LocalGoal } from '@/lib/local-data';
+import { isValidISODate } from '@/lib/session-date-time';
 
 export default function GoalsScreen() {
   const {
@@ -35,8 +36,8 @@ export default function GoalsScreen() {
     return (
       <AppScreen>
         <PageHeading eyebrow="Programme oversight" title="Progress reporting" subtitle="Programme-scoped summaries require assigned-programme membership." />
-        <AppCard style={{ backgroundColor: '#EFF3E7' }}>
-          <Text style={{ color: AppColors.forest, fontSize: 15, fontWeight: '800' }}>Reporting is not configured</Text>
+        <AppCard style={{ backgroundColor: AppColors.softCream }}>
+          <Text style={{ color: AppColors.charcoal, fontSize: 15, fontWeight: '800' }}>Reporting is not configured</Text>
           <Text style={{ color: AppColors.muted, fontSize: 13, lineHeight: 19 }}>
             The current database has no programme membership or staff-assignment model. No participant-level goals, sessions, or progress are exposed to this account.
           </Text>
@@ -68,8 +69,8 @@ export default function GoalsScreen() {
   const saveGoal = async () => {
     setError('');
     setNotice('');
-    if (!title.trim() || !outcome.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-      setError('Enter a goal title, measurable outcome, and target date (YYYY-MM-DD).');
+    if (!title.trim() || !outcome.trim() || !isValidISODate(targetDate)) {
+      setError('Enter a goal title, measurable outcome, and valid target date (YYYY-MM-DD).');
       return;
     }
     if (!selectedRelationshipId) {
@@ -102,8 +103,8 @@ export default function GoalsScreen() {
 
   const saveEdits = async (goal: LocalGoal) => {
     const edit = currentEdit(goal);
-    if (!edit.title.trim() || !edit.outcome.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(edit.targetDate)) {
-      setError('Enter a goal title, measurable outcome, and target date (YYYY-MM-DD).');
+    if (!edit.title.trim() || !edit.outcome.trim() || !isValidISODate(edit.targetDate)) {
+      setError('Enter a goal title, measurable outcome, and valid target date (YYYY-MM-DD).');
       return;
     }
     setError('');
@@ -155,8 +156,8 @@ export default function GoalsScreen() {
       ) : null}
       {managementLoading ? <Text style={{ color: AppColors.muted }}>Loading progress…</Text> : null}
       {!managementLoading && !managementError ? (
-        <AppCard style={{ backgroundColor: '#EFF3E7' }}>
-          <Text style={{ color: AppColors.forest, fontSize: 15, fontWeight: '800' }}>Progress from your records</Text>
+        <AppCard style={{ backgroundColor: AppColors.softCream }}>
+          <Text style={{ color: AppColors.charcoal, fontSize: 15, fontWeight: '800' }}>Progress from your records</Text>
           <Text style={{ color: AppColors.muted, fontSize: 13 }}>
             {activeGoals.length} active · {completedGoals} completed goals · {completedMilestones} of {milestones.length} milestones complete
           </Text>
@@ -165,7 +166,7 @@ export default function GoalsScreen() {
               accessibilityRole="progressbar"
               accessibilityLabel="Completed milestones"
               accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
-              style={{ height: 8, backgroundColor: '#D5DEC9', borderRadius: 9, overflow: 'hidden' }}>
+              style={{ height: 8, backgroundColor: AppColors.line, borderRadius: 9, overflow: 'hidden' }}>
               <View style={{ width: `${progressPercent}%`, height: '100%', backgroundColor: AppColors.leaf }} />
             </View>
           ) : null}
@@ -269,7 +270,7 @@ export default function GoalsScreen() {
         })}
       </View>
       {error ? <ErrorBanner message={error} /> : null}
-      {notice ? <Text style={{ color: AppColors.forest, fontSize: 13 }}>{notice}</Text> : null}
+      {notice ? <Text style={{ color: AppColors.charcoal, fontSize: 13 }}>{notice}</Text> : null}
     </AppScreen>
   );
 }

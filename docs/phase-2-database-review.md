@@ -223,7 +223,8 @@ its `status: ok` alone is not proof that the database is ready.
 For a future deployment, separate the least-privilege application role from
 the schema-migration role. The app role should have only required
 `SELECT`/`INSERT`/`UPDATE` permissions for users, role profiles, expertise
-links, and sessions, with no DDL privileges. The migration runner uses a
+links, and sessions, with no DDL or `TRUNCATE` privileges and no ownership of
+application tables. The migration runner uses a
 separate, more privileged `MIGRATION_DATABASE_URL` only during an approved
 migration window. The standalone runner now requires this separate URL and
 an explicit `--apply`; the server does not invoke migrations on startup. The
@@ -1539,19 +1540,18 @@ performed.
 
 ## Programme Staff read-only oversight implementation — 2026-11-09
 
-The Staff experience is implemented locally but remains database-gated. Public
-Staff self-registration is still rejected. A trusted operator may create a
-programme and issue an invitation, invite an existing Staff account to another
-programme, or explicitly assign an existing Mentee or Mentor. The CLI requires
-the configured database host and database name to match explicit confirmation
-arguments before it creates a pool; operators must still independently verify
-the provider project and branch. No operator command was run.
+This section is a historical record of the Programme Staff implementation.
+Since this review, public registration has been restored for all three roles
+and the application invitation screens, APIs, services, repositories and CLI
+workflows have been removed. The historical database definitions below remain
+unchanged; no database cleanup is included in this work.
 
 Migration 005 remains a proposal and has not been applied or validated by a
 PostgreSQL server. It introduces:
 
 - `programmes` with active/archive status.
-- Hashed, email-bound, single-use, expiring Staff invitations.
+- A legacy Staff invitation table retained only in migration history and not
+  used by the current application.
 - Active/revoked Staff assignments and active/removed Mentee or Mentor
   memberships, with assignment timestamps and optional application-user actor
   references.
@@ -1578,17 +1578,15 @@ identity. It exposes assigned programmes, scoped dashboard aggregates,
 participant lists/search/details, and read-only requests, relationships,
 sessions, goals and milestones. It omits participant email, phone, password
 hashes, session secrets, and private session notes. Staff endpoints cannot
-respond to participant requests or manage relationships. Invitation
-consumption is an authentication endpoint protected by a random 256-bit
-single-use invitation token; a signed-in Staff member uses a separate
-email-matched accept endpoint for additional assignments.
+respond to participant requests or manage relationships. The application no
+longer exposes invitation endpoints.
 
 The mobile app provides Staff dashboard, participant search/filter/profile,
-read-only programme oversight, invitation acceptance, profile editing and
+read-only programme oversight, profile editing and
 sign-out. It uses real API responses only; it does not substitute sample
 records. Loading, empty, retry and error states are represented. Until 005 is
-approved and applied, Staff dashboard data and assignment/invitation
-operations are unavailable. The test target remained unconfirmed, so all
+approved and applied, Staff dashboard data and programme operations are
+unavailable. The test target remained unconfirmed, so all
 repository and API tests are mocks/in-memory tests; no live PostgreSQL test,
 migration application, operator provisioning, deployment, commit, push or
 physical Expo Go test was performed.
@@ -1596,13 +1594,9 @@ physical Expo Go test was performed.
 ## Migration 005 correction follow-up — local proposal only
 
 The static review findings were corrected in the unapplied Migration 005
-proposal and its PostgreSQL repository:
-
-- Invitations now have a nullable `revoked_at`; the pending-invitation unique
-  index covers only unused, unrevoked rows. Issuing a replacement invitation
-  transactionally revokes expired unused invitations for the same
-  programme/email before inserting the new token hash. Invitation history is
-  retained, and consumption rejects revoked invitations.
+proposal and its PostgreSQL repository. Its invitation table definition is now
+legacy schema only: the application no longer creates, consumes, or accepts
+invitations, and this work leaves the database objects and records untouched.
 - Request, relationship, and participant-membership scope-link triggers take
   the same transaction-scoped PostgreSQL advisory lock before discovering or
   backfilling shared programme scope. The trigger functions are explicitly
@@ -1622,13 +1616,13 @@ proposal and its PostgreSQL repository:
   result sets now filter out non-active participant accounts as well as
   requiring active programme memberships.
 
-Mocked repository tests and static migration-contract tests cover invitation
-replacement, account-status predicates, and lock/isolation contract. An
+Static migration-contract tests continue to describe the retained legacy table
+definition, account-status predicates, and lock/isolation contract. An
 opt-in isolated-schema PostgreSQL test now applies migrations 001–003 followed
 by Migration 005 and covers concurrent request/enrollment and
 relationship/enrollment writes, fixed-snapshot rejection, and active,
 suspended, and closed account filtering. Those PostgreSQL scenarios have not
 been run. Migration 005 remains unapplied. Before approval, run them against an
 explicitly authorized disposable PostgreSQL database, review advisory-lock
-contention, and establish a backup/recovery point. Do not remove invitation
-rows or scope maps as a rollback shortcut once real data exists.
+contention, and establish a backup/recovery point. Any future database cleanup
+requires separate review and explicit approval.

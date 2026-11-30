@@ -58,7 +58,7 @@ export default function MentorshipScreen() {
           <AppButton title="Reload relationships" variant="outline" compact onPress={() => void refreshMentorshipData().catch(() => undefined)} />
         </View>
       ) : null}
-      {mentorshipLoading && !relationships.length ? <ActivityIndicator accessibilityLabel="Loading mentorships" color={AppColors.forest} /> : null}
+      {mentorshipLoading && !relationships.length ? <ActivityIndicator accessibilityLabel="Loading mentorships" color={AppColors.charcoal} /> : null}
       {!mentorshipLoading && !mentorshipError && activeRelationships.length === 0 ? (
         <EmptyState
           title="Your next connection starts here"
@@ -128,7 +128,7 @@ export default function MentorshipScreen() {
         </View>
       ) : null}
       {error ? <ErrorBanner message={error} /> : null}
-      {notice ? <Text accessibilityRole="alert" style={{ color: AppColors.forest, fontSize: 13 }}>{notice}</Text> : null}
+      {notice ? <Text accessibilityRole="alert" style={{ color: AppColors.charcoal, fontSize: 13 }}>{notice}</Text> : null}
     </AppScreen>
   );
 }

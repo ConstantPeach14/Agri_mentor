@@ -1,11 +1,9 @@
-const { createHash } = require('node:crypto');
 const { HttpError } = require('./http-error');
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const pageSizeMaximum = 50;
 const programmeTables = new Set([
   'programmes',
-  'programme_staff_invitations',
   'programme_staff_assignments',
   'programme_participants',
   'programme_relationships',
@@ -13,6 +11,7 @@ const programmeTables = new Set([
   'programme_match_proposals',
   'programme_match_proposal_events',
   'programme_session_participation',
+  'programme_mentor_assignments',
 ]);
 
 function isProgrammeSchemaUnavailable(error) {
@@ -105,8 +104,8 @@ function validateParticipantMembershipInput(input) {
   }
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    || !['mentee', 'mentor'].includes(input.role)) {
-    throw new HttpError(400, 'INVALID_INPUT', 'Enter a valid participant email and choose Mentee or Mentor.');
+    || input.role !== 'mentee') {
+    throw new HttpError(400, 'INVALID_INPUT', 'Enter a valid participant email. Mentors must accept a programme assignment.');
   }
   return { email, role: input.role };
 }
@@ -142,6 +141,113 @@ function createProgrammeService(repository) {
       ));
     },
 
+    async listEligibleMentors(user, programmeId) {
+      requireStaff(user);
+      validateUuid(programmeId, 'programme ID');
+      return callProgrammeRepository(() => repository.listEligibleProgrammeMentors(user.id, programmeId));
+    },
+
+    async listMentorAssignments(user, programmeId) {
+      requireStaff(user);
+      validateUuid(programmeId, 'programme ID');
+      return callProgrammeRepository(() => repository.listProgrammeMentorAssignments(user.id, programmeId));
+    },
+
+    async createMentorAssignment(user, programmeId, input) {
+      requireStaff(user);
+      validateUuid(programmeId, 'programme ID');
+      if (!input || typeof input !== 'object' || Array.isArray(input)
+        || Object.keys(input).some((field) => field !== 'mentorId')) {
+        throw new HttpError(400, 'INVALID_INPUT', 'Choose one registered Mentor to assign.');
+      }
+      validateUuid(input.mentorId, 'Mentor ID');
+      try {
+        const assignment = await callProgrammeRepository(() => (
+          repository.createProgrammeMentorAssignment(user.id, programmeId, input.mentorId)
+        ));
+        if (!assignment) throw new HttpError(404, 'MENTOR_NOT_FOUND', 'Eligible Mentor not found.');
+        return assignment;
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        if (error.code === '23505'
+          || error.constraint === 'programme_mentor_assignment_pair_open_unique'
+          || error.constraint === 'programme_mentor_assignment_membership_active') {
+          throw new HttpError(409, 'MENTOR_ASSIGNMENT_EXISTS', 'This Mentor already has a pending or accepted assignment in this programme.');
+        }
+        if (error.constraint === 'programme_mentor_assignment_scope') {
+          throw new HttpError(404, 'MENTOR_NOT_FOUND', 'Eligible Mentor not found.');
+        }
+        throw error;
+      }
+    },
+
+    async updateMentorAssignment(user, programmeId, assignmentId, input) {
+      requireStaff(user);
+      validateUuid(programmeId, 'programme ID');
+      validateUuid(assignmentId, 'assignment ID');
+      if (!input || typeof input !== 'object' || Array.isArray(input)
+        || Object.keys(input).some((field) => field !== 'status')
+        || !['cancelled', 'ended'].includes(input.status)) {
+        throw new HttpError(400, 'INVALID_INPUT', 'Choose cancelled for a pending assignment or ended for an accepted assignment.');
+      }
+      try {
+        const assignment = await callProgrammeRepository(() => (
+          repository.updateProgrammeMentorAssignment(
+            user.id,
+            programmeId,
+            assignmentId,
+            input.status,
+          )
+        ));
+        if (!assignment) throw new HttpError(404, 'MENTOR_ASSIGNMENT_NOT_FOUND', 'Programme mentor assignment not found.');
+        return assignment;
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        if (error.code === 'ASSIGNMENT_NOT_PENDING' || error.code === 'ASSIGNMENT_NOT_ACCEPTED') {
+          throw new HttpError(409, error.code, error.message);
+        }
+        if (error.constraint === 'programme_mentor_assignment_has_active_work') {
+          throw new HttpError(409, 'MENTOR_ASSIGNMENT_HAS_ACTIVE_WORK', 'Resolve active mentorships, pending programme requests, open match proposals, and scheduled sessions before ending this assignment.');
+        }
+        throw error;
+      }
+    },
+
+    async listMyMentorAssignments(user) {
+      if (user?.role !== 'mentor') {
+        throw new HttpError(403, 'ROLE_RESTRICTED', 'Only Mentors can view their programme assignments.');
+      }
+      return callProgrammeRepository(() => repository.listMentorProgrammeAssignments(user.id));
+    },
+
+    async respondToMentorAssignment(user, assignmentId, input) {
+      if (user?.role !== 'mentor') {
+        throw new HttpError(403, 'ROLE_RESTRICTED', 'Only the assigned Mentor can respond to a programme assignment.');
+      }
+      validateUuid(assignmentId, 'assignment ID');
+      if (!input || typeof input !== 'object' || Array.isArray(input)
+        || Object.keys(input).some((field) => field !== 'status')
+        || !['accepted', 'declined'].includes(input.status)) {
+        throw new HttpError(400, 'INVALID_INPUT', 'Choose accepted or declined.');
+      }
+      try {
+        const assignment = await callProgrammeRepository(() => (
+          repository.respondToMentorProgrammeAssignment(user.id, assignmentId, input.status)
+        ));
+        if (!assignment) throw new HttpError(404, 'MENTOR_ASSIGNMENT_NOT_FOUND', 'Programme mentor assignment not found.');
+        return assignment;
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        if (error.code === 'ASSIGNMENT_NOT_PENDING') {
+          throw new HttpError(409, 'ASSIGNMENT_NOT_PENDING', error.message);
+        }
+        if (error.code === '23505' || error.constraint === 'programme_mentor_assignment_pair_open_unique') {
+          throw new HttpError(409, 'MENTOR_ASSIGNMENT_EXISTS', 'This Mentor already has an active assignment in this programme.');
+        }
+        throw error;
+      }
+    },
+
     async updateParticipantMembership(user, programmeId, participantId, input) {
       requireStaff(user);
       validateUuid(programmeId, 'programme ID');
@@ -151,9 +257,26 @@ function createProgrammeService(repository) {
         || !['active', 'removed'].includes(input.status)) {
         throw new HttpError(400, 'INVALID_INPUT', 'Choose active or removed for programme membership.');
       }
-      const membership = await callProgrammeRepository(() => (
-        repository.updateProgrammeParticipantMembership(user.id, programmeId, participantId, input.status)
-      ));
+      let membership;
+      try {
+        membership = await callProgrammeRepository(() => (
+          repository.updateProgrammeParticipantMembership(user.id, programmeId, participantId, input.status)
+        ));
+      } catch (error) {
+        if (error.code === 'MENTOR_ASSIGNMENT_REQUIRED') {
+          throw new HttpError(409, 'MENTOR_ASSIGNMENT_REQUIRED', 'A Mentor can only join a programme by accepting a programme assignment.');
+        }
+        if (error.code === 'MENTOR_ASSIGNMENT_MUST_END') {
+          throw new HttpError(409, 'MENTOR_ASSIGNMENT_MUST_END', 'End the Mentor assignment through programme oversight before changing this membership.');
+        }
+        if (error.constraint === 'programme_mentor_membership_requires_assignment_end') {
+          throw new HttpError(409, 'MENTOR_ASSIGNMENT_MUST_END', 'End the accepted Mentor assignment from programme oversight before removing its membership.');
+        }
+        if (error.constraint === 'programme_mentor_membership_requires_accepted_assignment') {
+          throw new HttpError(409, 'MENTOR_ASSIGNMENT_REQUIRED', 'A Mentor must accept a pending programme assignment before membership can be activated.');
+        }
+        throw error;
+      }
       if (!membership) throw new HttpError(404, 'PARTICIPANT_NOT_FOUND', 'Programme participant not found.');
       return membership;
     },
@@ -314,23 +437,6 @@ function createProgrammeService(repository) {
       return callProgrammeRepository(() => repository.getProgrammeOversight(user.id, programmeId));
     },
 
-    async acceptInvitation(user, input) {
-      requireStaff(user);
-      if (!input || typeof input !== 'object' || Array.isArray(input)
-        || Object.keys(input).some((key) => key !== 'token')
-        || typeof input.token !== 'string' || !/^[A-Za-z0-9_-]{40,60}$/.test(input.token)) {
-        throw new HttpError(400, 'INVALID_INPUT', 'Enter a valid programme invitation.');
-      }
-      try {
-        const tokenHash = createHash('sha256').update(input.token).digest('hex');
-        return await callProgrammeRepository(() => repository.acceptProgrammeInvitation(user.id, tokenHash));
-      } catch (error) {
-        if (error.code === 'INVITATION_INVALID') {
-          throw new HttpError(400, 'INVITATION_INVALID', 'This invitation is invalid, expired, or already used.');
-        }
-        throw error;
-      }
-    },
   };
 }
 

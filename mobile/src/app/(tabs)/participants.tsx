@@ -21,8 +21,14 @@ import { APP_ROUTES } from '@/lib/app-routes';
 import { useLocalApp } from '@/lib/local-app-context';
 
 export default function ParticipantsScreen() {
-  const { currentUser, listStaffProgrammes, listStaffParticipants, getStaffParticipant } = useLocalApp();
-  const { assignStaffParticipant, updateStaffParticipantMembership } = useLocalApp();
+  const {
+    currentUser,
+    listStaffProgrammes,
+    listStaffParticipants,
+    getStaffParticipant,
+    assignStaffParticipant,
+    updateStaffParticipantMembership,
+  } = useLocalApp();
   const [programmes, setProgrammes] = useState<StaffProgramme[]>([]);
   const [programmeId, setProgrammeId] = useState('');
   const [participants, setParticipants] = useState<StaffParticipant[]>([]);
@@ -38,7 +44,6 @@ export default function ParticipantsScreen() {
   const [error, setError] = useState('');
   const [detailError, setDetailError] = useState('');
   const [participantEmail, setParticipantEmail] = useState('');
-  const [participantRole, setParticipantRole] = useState<'mentee' | 'mentor'>('mentee');
   const [membershipBusy, setMembershipBusy] = useState(false);
 
   const loadProgrammes = useCallback(async () => {
@@ -114,13 +119,13 @@ export default function ParticipantsScreen() {
 
   const addParticipant = async () => {
     if (!programmeId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(participantEmail.trim())) {
-      setError('Enter the email address of an active Mentee or Mentor account.');
+      setError('Enter the email address of an active Mentee account.');
       return;
     }
     setMembershipBusy(true);
     setError('');
     try {
-      await assignStaffParticipant(programmeId, { email: participantEmail.trim(), role: participantRole });
+      await assignStaffParticipant(programmeId, { email: participantEmail.trim(), role: 'mentee' });
       setParticipantEmail('');
       await loadParticipants();
     } catch (cause) {
@@ -181,20 +186,18 @@ export default function ParticipantsScreen() {
         </View>
       ) : null}
       {!programmesLoading && !error && !programmes.length ? (
-        <EmptyState title="No assigned programmes" body="A trusted programme operator must assign a programme before participant records are available." />
+        <View style={{ gap: 8 }}>
+          <EmptyState title="No assigned programmes" body="Create one from your dashboard or ask an administrator to assign one to your account." />
+          <AppButton title="Open dashboard" variant="outline" onPress={() => router.push(APP_ROUTES.dashboard)} />
+        </View>
       ) : null}
       {programmesLoading ? <Text style={{ color: AppColors.muted }}>Loading assigned programmes…</Text> : null}
       {programmeId ? (
         <>
           <AppCard>
             <Text style={{ color: AppColors.ink, fontSize: 16, fontWeight: '800' }}>Manage programme membership</Text>
-            <Text style={{ color: AppColors.muted, fontSize: 12, lineHeight: 18 }}>Add an existing active account by email. This does not create an account or change its credentials.</Text>
+            <Text style={{ color: AppColors.muted, fontSize: 12, lineHeight: 18 }}>Add an existing active Mentee account by email. Mentors must accept a separate programme assignment before they become members.</Text>
             <AppField label="Participant email" value={participantEmail} onChangeText={setParticipantEmail} placeholder="person@example.org" autoCapitalize="none" keyboardType="email-address" />
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {(['mentee', 'mentor'] as const).map((value) => (
-                <AppChoiceChip key={value} label={value === 'mentee' ? 'Mentee' : 'Mentor'} selected={participantRole === value} onPress={() => setParticipantRole(value)} />
-              ))}
-            </View>
             <AppButton title="Add to programme" loading={membershipBusy} onPress={() => void addParticipant()} />
           </AppCard>
           <AppButton
@@ -230,12 +233,32 @@ export default function ParticipantsScreen() {
               {participant.membershipStatus === 'active' ? (
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <View style={{ flex: 1 }}><AppButton title="View profile" variant="outline" compact onPress={() => void openParticipant(participant.id)} /></View>
-                  <View style={{ flex: 1 }}><AppButton title="Remove" variant="danger" compact disabled={membershipBusy} onPress={() => setMembershipStatus(participant, 'removed')} /></View>
+                  <View style={{ flex: 1 }}>
+                    {participant.role === 'mentor' ? (
+                      <AppButton
+                        title="Manage assignment"
+                        variant="outline"
+                        compact
+                        onPress={() => router.push({ pathname: APP_ROUTES.programme, params: { programmeId: participant.programmeId } })}
+                      />
+                    ) : (
+                      <AppButton title="Remove" variant="danger" compact disabled={membershipBusy} onPress={() => setMembershipStatus(participant, 'removed')} />
+                    )}
+                  </View>
                 </View>
               ) : (
                 <View style={{ gap: 8 }}>
                   <Text style={{ color: AppColors.muted, fontSize: 12 }}>Profile details are available only for active programme memberships.</Text>
-                  <AppButton title="Re-add to programme" variant="outline" compact disabled={membershipBusy} onPress={() => setMembershipStatus(participant, 'active')} />
+                  {participant.role === 'mentor' ? (
+                    <AppButton
+                      title="Request a new Mentor assignment"
+                      variant="outline"
+                      compact
+                      onPress={() => router.push({ pathname: APP_ROUTES.programme, params: { programmeId: participant.programmeId } })}
+                    />
+                  ) : (
+                    <AppButton title="Re-add to programme" variant="outline" compact disabled={membershipBusy} onPress={() => setMembershipStatus(participant, 'active')} />
+                  )}
                 </View>
               )}
             </AppCard>
@@ -258,8 +281,8 @@ export default function ParticipantsScreen() {
 
 function ParticipantProfile({ participant }: { participant: StaffParticipantDetail }) {
   return (
-    <AppCard style={{ gap: 8, backgroundColor: '#EFF3E7' }}>
-      <Text style={{ color: AppColors.forest, fontSize: 16, fontWeight: '900' }}>{participant.name}</Text>
+    <AppCard style={{ gap: 8, backgroundColor: AppColors.softCream }}>
+      <Text style={{ color: AppColors.charcoal, fontSize: 16, fontWeight: '900' }}>{participant.name}</Text>
       <Text style={{ color: AppColors.muted }}>{participant.role} · {participant.location || 'Location not provided'}</Text>
       {participant.bio ? <Text style={{ color: AppColors.ink, lineHeight: 19 }}>{participant.bio}</Text> : null}
       {participant.role === 'mentee' && participant.experienceLevel ? <Text style={{ color: AppColors.muted }}>Experience: {participant.experienceLevel}</Text> : null}

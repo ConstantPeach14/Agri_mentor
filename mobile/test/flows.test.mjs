@@ -5,12 +5,14 @@ import { loginErrorMessage } from '../src/lib/auth-errors.ts';
 import { APP_ROUTES, canOpenAppRoute, isAppRoute, registrationRole, roleTabRoutes } from '../src/lib/app-routes.ts';
 import { passwordValidationMessage } from '../src/lib/password-validation.ts';
 import { profileCompletionMessage, profileUpdatePayload } from '../src/lib/profile-workflow.ts';
-import { parseLocalDateTime } from '../src/lib/session-date-time.ts';
+import { isValidISODate, parseLocalDateTime } from '../src/lib/session-date-time.ts';
 
-test('password validation rejects five characters and accepts six or more', () => {
+test('password validation enforces length and the registration complexity policy', () => {
   assert.match(passwordValidationMessage('12345') ?? '', /at least 6 characters/);
-  assert.equal(passwordValidationMessage('123456'), null);
-  assert.equal(passwordValidationMessage('1234567'), null);
+  assert.match(passwordValidationMessage('123456') ?? '', /letters, numbers and at least one special character/);
+  assert.match(passwordValidationMessage('letters') ?? '', /letters, numbers and at least one special character/);
+  assert.equal(passwordValidationMessage('A1!abc'), null);
+  assert.match(passwordValidationMessage('A1!'.repeat(43)) ?? '', /no more than 128 characters/);
 });
 
 test('login error messages distinguish credentials, unavailable service, network, and configuration', () => {
@@ -90,10 +92,14 @@ test('role selection carries a valid role to account creation and defaults safel
 });
 
 test('role-specific bottom navigation only exposes existing permitted screens', () => {
-  assert.deepEqual(roleTabRoutes.mentee, ['dashboard', 'discover', 'mentorship', 'goals', 'profile']);
+  assert.deepEqual(roleTabRoutes.mentee, ['dashboard', 'discover', 'requests', 'mentorship', 'sessions', 'goals', 'profile']);
   assert.deepEqual(roleTabRoutes.mentor, ['dashboard', 'requests', 'mentorship', 'sessions', 'profile']);
-  assert.deepEqual(roleTabRoutes.staff, ['dashboard', 'participants', 'profile']);
-  for (const route of roleTabRoutes.staff) assert.equal(canOpenAppRoute('staff', route), true);
+  assert.deepEqual(roleTabRoutes.staff, ['dashboard', 'participants', 'programme', 'profile']);
+  for (const role of ['mentee', 'mentor', 'staff']) {
+    for (const route of roleTabRoutes[role]) {
+      assert.equal(canOpenAppRoute(role, route), true, `${role} can open ${route}`);
+    }
+  }
 });
 
 test('direct tab routes are recognized for the shared role guard', () => {
@@ -121,4 +127,11 @@ test('session local date-time validation rejects invalid calendar dates and cloc
   ]) {
     assert.equal(parseLocalDateTime(value), null, value);
   }
+});
+
+test('goal target dates must be real ISO calendar dates', () => {
+  assert.equal(isValidISODate('2028-02-29'), true);
+  assert.equal(isValidISODate('2027-02-29'), false);
+  assert.equal(isValidISODate('2027-13-01'), false);
+  assert.equal(isValidISODate('2027-01-1'), false);
 });

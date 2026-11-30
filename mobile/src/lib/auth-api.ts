@@ -33,6 +33,50 @@ export type StaffProgramme = {
   mentorCount: number;
 };
 
+export type ProgrammeMentorCandidate = {
+  id: string;
+  name: string;
+  location: string;
+  bio: string;
+  imageUrl: string | null;
+  experienceYears: number | null;
+  specialisation: string;
+  maxActiveMentees: number | null;
+  availabilityNote: string;
+  activeMentees: number;
+  expertise: string[];
+};
+
+export type StaffMentorAssignment = {
+  id: string;
+  programmeId: string;
+  programmeName: string;
+  programmeDescription: string;
+  programmeStatus: string;
+  mentorId: string;
+  mentorName: string;
+  mentorLocation: string;
+  mentorBio: string;
+  mentorExperienceYears: number | null;
+  mentorSpecialisation: string;
+  mentorImageUrl: string | null;
+  mentorCapacity: number | null;
+  mentorAvailability: string;
+  mentorActiveMentees: number;
+  mentorExpertise: string[];
+  assignedByStaffUserId: string;
+  assignedByStaffName: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'ended';
+  assignedAt: string;
+  respondedAt: string | null;
+  respondedByUserId: string | null;
+  cancelledAt: string | null;
+  cancelledByStaffUserId: string | null;
+  endedAt: string | null;
+  endedByStaffUserId: string | null;
+  updatedAt: string;
+};
+
 export type StaffDashboard = {
   summary: {
     programmeCount: number;
@@ -195,36 +239,6 @@ function localRole(role: ApiRole): UserRole {
   return role === 'programme_staff' ? 'staff' : role;
 }
 
-export async function consumeStaffInvitationWithApi(input: {
-  token: string;
-  name: string;
-  email: string;
-  password: string;
-  phone: string;
-}): Promise<{ token: string; account: AuthAccount }> {
-  const { data } = await apiRequest<Envelope<AuthResponse>>('/auth/staff-invitations/consume', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      token: input.token,
-      fullName: input.name,
-      email: input.email,
-      password: input.password,
-      phone: input.phone,
-    }),
-  });
-  return { token: data.token, account: mapAccount(data.user, data.profile) };
-}
-
-export async function acceptStaffInvitationWithApi(token: string, invitation: string): Promise<StaffProgramme> {
-  const { data } = await apiRequest<Envelope<StaffProgramme>>('/staff/invitations/accept', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: invitation }),
-  }, token);
-  return data;
-}
-
 export async function getStaffDashboardWithApi(token: string): Promise<StaffDashboard> {
   const { data } = await apiRequest<Envelope<StaffDashboard>>('/staff/dashboard', {}, token);
   return data;
@@ -251,10 +265,69 @@ export async function createStaffProgrammeWithApi(
   return data;
 }
 
+export async function listEligibleProgrammeMentorsWithApi(
+  token: string,
+  programmeId: string,
+): Promise<ProgrammeMentorCandidate[]> {
+  const { data } = await apiRequest<Envelope<ProgrammeMentorCandidate[]>>(
+    `/staff/programmes/${encodeURIComponent(programmeId)}/eligible-mentors`,
+    {},
+    token,
+  );
+  return data;
+}
+
+export async function listStaffMentorAssignmentsWithApi(
+  token: string,
+  programmeId: string,
+): Promise<StaffMentorAssignment[]> {
+  const { data } = await apiRequest<Envelope<StaffMentorAssignment[]>>(
+    `/staff/programmes/${encodeURIComponent(programmeId)}/mentor-assignments`,
+    {},
+    token,
+  );
+  return data;
+}
+
+export async function createStaffMentorAssignmentWithApi(
+  token: string,
+  programmeId: string,
+  mentorId: string,
+): Promise<StaffMentorAssignment> {
+  const { data } = await apiRequest<Envelope<StaffMentorAssignment>>(
+    `/staff/programmes/${encodeURIComponent(programmeId)}/mentor-assignments`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mentorId }),
+    },
+    token,
+  );
+  return data;
+}
+
+export async function updateStaffMentorAssignmentWithApi(
+  token: string,
+  programmeId: string,
+  assignmentId: string,
+  status: 'cancelled' | 'ended',
+): Promise<StaffMentorAssignment> {
+  const { data } = await apiRequest<Envelope<StaffMentorAssignment>>(
+    `/staff/programmes/${encodeURIComponent(programmeId)}/mentor-assignments/${encodeURIComponent(assignmentId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    },
+    token,
+  );
+  return data;
+}
+
 export async function assignStaffParticipantWithApi(
   token: string,
   programmeId: string,
-  input: { email: string; role: 'mentee' | 'mentor' },
+  input: { email: string; role: 'mentee' },
 ): Promise<void> {
   await apiRequest<Envelope<{ id: string; role: string; status: string }>>(
     `/staff/programmes/${encodeURIComponent(programmeId)}/participants`,
@@ -390,6 +463,28 @@ export async function respondToSessionParticipationWithApi(
   const { data } = await apiRequest<Envelope<{ sessionId: string; participantId: string; response: string; status: SessionStatus }>>(
     `/mentorship/sessions/${encodeURIComponent(sessionId)}/participation`,
     { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ response }) },
+    token,
+  );
+  return data;
+}
+
+export async function listMyMentorAssignmentsWithApi(token: string): Promise<StaffMentorAssignment[]> {
+  const { data } = await apiRequest<Envelope<StaffMentorAssignment[]>>('/mentorship/programme-assignments', {}, token);
+  return data;
+}
+
+export async function respondToMentorAssignmentWithApi(
+  token: string,
+  assignmentId: string,
+  status: 'accepted' | 'declined',
+): Promise<StaffMentorAssignment> {
+  const { data } = await apiRequest<Envelope<StaffMentorAssignment>>(
+    `/mentorship/programme-assignments/${encodeURIComponent(assignmentId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    },
     token,
   );
   return data;

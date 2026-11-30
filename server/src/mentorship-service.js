@@ -14,6 +14,9 @@ const mentorshipTables = new Set([
   'mentorship_goals',
   'mentorship_goal_milestones',
   'mentorship_goal_events',
+  'programme_participants',
+  'programmes',
+  'programme_requests',
 ]);
 
 function isMentorshipMigrationUnavailable(error) {
@@ -165,13 +168,13 @@ function createMentorshipService(repository) {
     async listMentors(user, input) {
       requireRole(user, 'mentee');
       const filters = validateSearch(input);
-      return callMentorshipRepository(() => repository.listMentors(filters));
+      return callMentorshipRepository(() => repository.listMentors(user.id, filters));
     },
 
     async getMentor(user, mentorId) {
       requireRole(user, 'mentee');
       validateUuid(mentorId, 'mentor ID');
-      const mentor = await callMentorshipRepository(() => repository.getMentor(mentorId));
+      const mentor = await callMentorshipRepository(() => repository.getMentor(user.id, mentorId));
       if (!mentor) throw new HttpError(404, 'MENTOR_NOT_FOUND', 'Mentor profile not found.');
       return mentor;
     },
@@ -189,6 +192,9 @@ function createMentorshipService(repository) {
       try {
         return await callMentorshipRepository(() => repository.createMentorshipRequest(user.id, request));
       } catch (error) {
+        if (error.code === 'PROGRAMME_SCOPE_REQUIRED') {
+          throw new HttpError(403, 'PROGRAMME_SCOPE_REQUIRED', 'You and this Mentor must have active membership in the same programme to start a mentorship request.');
+        }
         if (error.code === 'MENTOR_AT_CAPACITY') {
           throw new HttpError(409, 'MENTOR_AT_CAPACITY', 'This mentor has reached their active mentee capacity.');
         }
@@ -229,6 +235,9 @@ function createMentorshipService(repository) {
         return request;
       } catch (error) {
         if (error instanceof HttpError) throw error;
+        if (error.code === 'PROGRAMME_SCOPE_REQUIRED') {
+          throw new HttpError(409, 'PROGRAMME_SCOPE_REQUIRED', 'This request can no longer be accepted because the participants no longer share an active programme.');
+        }
         if (error.code === 'MENTOR_AT_CAPACITY' || error.constraint === 'mentorship_capacity_check') {
           throw new HttpError(409, 'MENTOR_AT_CAPACITY', 'This mentor has reached their active mentee capacity.');
         }

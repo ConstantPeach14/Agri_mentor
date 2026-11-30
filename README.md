@@ -33,14 +33,13 @@ is present. Live CRUD workflows against real mentorship records have not yet
 been exercised; automated mentorship repository tests use mocks, and
 production records were not used for testing.
 
-Public registration supports `mentee` and `mentor` accounts. Programme Staff
-accounts cannot be self-registered. Operator-issued, one-time invitations can
-create a Staff account for the invitation email and assign it to one programme;
-an existing Staff account can accept a further programme invitation while
-signed in. Staff dashboard, participant and oversight APIs are implemented
-against the proposed programme schema, but remain unavailable until Migration
-005 is separately approved and applied. Login sends only email/password; the
-API returns the saved role and the app routes to matching dashboard content.
+Public registration supports `mentee`, `mentor`, and `programme_staff`
+accounts. Staff can create and manage programmes through the authenticated,
+programme-scoped API. Staff dashboard, participant and oversight APIs are
+implemented against the proposed programme schema, but remain unavailable
+until Migration 005 is separately approved and applied. Login sends only
+email/password; the API returns the saved role and the app routes to matching
+dashboard content.
 Backend profile updates enforce role-specific fields and reject role changes.
 Existing provisioned Programme Staff accounts can retrieve and update their
 own validated organization/job-title profile. Profile retrieval checks the
@@ -261,7 +260,8 @@ Bearer-token protected:
   `DELETE /api/agricultural-images/:id` — authenticated image listing, upload,
   and owner-only deletion for the signed-in user.
 - `GET /api/mentors` and `GET /api/mentors/:id` — mentee-only mentor discovery
-  and profile details, with search, expertise, location, and experience filters.
+  and profile details, limited to Mentors in the Mentee's active programmes,
+  with search, expertise, location, and experience filters.
 - `GET` / `POST /api/mentorship/requests` and
   `PATCH /api/mentorship/requests/:id` — list, submit, accept, decline, or
   cancel role-authorized mentorship requests.
@@ -276,17 +276,21 @@ Bearer-token protected:
   `PATCH /api/mentorship/milestones/:id` — participant-only measurable goals,
   revisions, milestones, completion, reopening and activity history.
 
-Staff invitation and read-only oversight routes:
+Staff programme and oversight routes:
 
-- `POST /api/auth/staff-invitations/consume` — creates a Staff account only from a
-  valid, unused, unexpired operator-issued invitation for the submitted email.
-- `POST /api/staff/invitations/accept` — an existing Staff account accepts a
-  further invitation matching its authenticated email.
-- `GET /api/staff/programmes`, `/api/staff/dashboard`,
+- `GET` and `POST /api/staff/programmes`, `/api/staff/dashboard`,
   `/api/staff/programmes/:programmeId/participants`,
   `/api/staff/participants/:participantId`, and
-  `/api/staff/programmes/:programmeId/oversight` — read-only Staff views scoped
-  to the authenticated Staff member's active programme assignments.
+  `/api/staff/programmes/:programmeId/oversight` — programme operations and
+  Staff views scoped to the authenticated Staff member's active assignments.
+- `GET /api/staff/programmes/:programmeId/eligible-mentors`,
+  `GET` and `POST /api/staff/programmes/:programmeId/mentor-assignments`, and
+  `PATCH /api/staff/programmes/:programmeId/mentor-assignments/:assignmentId`
+  — eligible Mentor lookup, pending assignment creation, cancellation, and
+  safe ending of accepted assignments.
+- `GET /api/mentorship/programme-assignments` and
+  `PATCH /api/mentorship/programme-assignments/:assignmentId` — a Mentor's own
+  assignment history and acceptance/decline actions.
 
 Requests, relationships and discovery capacity are provided by the applied
 `002_mentorship_requests.sql`; sessions, goals, milestones and history are
@@ -298,44 +302,41 @@ request, even if that mentorship relationship later ends. The partial unique
 request index intentionally preserves that behavior; changing the lifecycle
 requires a separately reviewed migration.
 
-Programme Staff endpoints are read-only and use the authenticated server
-session to derive staff identity. Unassigned programmes and participants
-outside assigned programmes return not found; Staff cannot accept, decline,
-cancel, or end a participant's mentorship. Participant queries omit account
-email, phone, password and session data. Migration proposals 004–006 are not
+Staff APIs use the authenticated server session to derive staff identity.
+Programme creation and participant membership changes are scoped to the
+Staff member's programmes. Mentors become active programme members only after
+accepting their pending assignment. Unassigned programmes and participants outside assigned
+programmes return not found; Staff cannot accept, decline, cancel, or end a
+participant's mentorship. Participant queries omit account email, phone,
+password and session data. Migration proposals 004–006 are not
 applied: 004 adds auditable relationship termination metadata, 005 provides
-programme membership/assignment and invitation storage, and 006 adds a mentor
-availability note. The Staff experience remains unavailable against databases
-without 005. Proposals 004–006 have not been validated against PostgreSQL.
+programme membership/assignment tables and retains a legacy invitation table,
+and 006 adds a mentor availability note. The application no longer exposes an
+invitation workflow. The legacy table remains untouched for separately
+approved database cleanup. The Staff experience remains unavailable against
+databases without 005. Proposals 004–006 have not been validated against
+PostgreSQL. Migration 008 is prepared as a separate additive review proposal
+for consent-based Mentor programme assignments; it has not been applied.
 
-### Programme Staff operator provisioning
+### Programme participant operator assignment
 
-Programme creation, Staff invitation issuance, and participant membership
-assignment are deliberately operator-only; no public invitation issuer or
-Admin role exists. After Migration 005 has been separately approved and
-applied, an authorized operator should verify the intended database project,
-branch and host in the provider console, configure the approved `DATABASE_URL`,
-and run an applicable command from `server`. Both the exact database host and
-database name must be confirmed; these checks are guardrails, not substitutes
-for verifying the project and branch.
+Programme creation is available to authenticated Staff through the
+programme-scoped API. After Migration 005 has been separately approved and
+applied, an authorized operator may assign existing Mentees to a programme.
+Mentors must be assigned through the in-app pending/acceptance workflow
+provided by Migration 008; direct Mentor membership provisioning is rejected.
+Verify the intended database project, branch and host in the
+provider console, configure the approved `DATABASE_URL`, and confirm both the
+database host and name; these checks are guardrails, not substitutes for
+verifying the project and branch.
 
 ```powershell
 Set-Location .\server
-node .\scripts\programme-operator.js create-programme --name "Regional Growers" --description "Approved programme" --email "coordinator@example.org" --confirm-target "<verified-database-host>" --confirm-database "<verified-database-name>"
-node .\scripts\programme-operator.js invite-staff --programme-id "<programme-uuid>" --email "additional-staff@example.org" --expires-hours 72 --confirm-target "<verified-database-host>" --confirm-database "<verified-database-name>"
 node .\scripts\programme-operator.js assign-participant --programme-id "<programme-uuid>" --email "mentee@example.org" --role mentee --confirm-target "<verified-database-host>" --confirm-database "<verified-database-name>"
-node .\scripts\programme-operator.js assign-participant --programme-id "<programme-uuid>" --email "mentor@example.org" --role mentor --confirm-target "<verified-database-host>" --confirm-database "<verified-database-name>"
 ```
 
-The operator command prints a random invitation token once; only its SHA-256
-hash is stored. Do not redirect command output to a shared log. Deliver the
-token through an approved private channel. The invitee chooses the Staff role
-flow and enters the token with the invited email. For an existing Staff
-account, sign in first and accept the additional invite from Profile.
-Invitations expire within at most seven days, are single-use, and are bound to
-one email and programme. The operator assigns existing Mentee and Mentor
-accounts to programmes explicitly; no account is auto-enrolled. No operator
-command was run as part of this implementation.
+The operator assigns existing Mentee accounts explicitly; no account is
+auto-enrolled. No operator command was run as part of this implementation.
 
 Session tokens are random opaque values; only their SHA-256 digests are stored
 in PostgreSQL. Passwords use Node's scrypt with per-password random salts.
@@ -344,6 +345,60 @@ Session duration defaults to 24 hours and can be set with
 and a distributed rate limiter are not implemented.
 
 ## Database
+
+### Programme Mentor assignment migration 008 (prepared, not applied)
+
+`server/migrations/008_programme_mentor_assignments.sql` adds the separate
+`programme_mentor_assignments` lifecycle without backfilling, deleting, or
+changing existing membership rows. foreign keys restrict deletion of the
+programme, Mentor profile, and assigning/cancelling/ending Staff programme
+assignments. Checks bind response/cancellation/end timestamps to their actor
+and status; a trigger protects assignment identity and permits only
+`pending → accepted|declined|cancelled` and `accepted → ended`. A partial unique
+index allows at most one pending or accepted assignment for a given
+programme/Mentor pair; indexes support programme and Mentor history lists.
+
+An accepted transition inserts or restores the existing Mentor membership in
+the same database transaction. Decline/cancel creates no membership; ending
+marks the membership removed only after active mentorships, pending programme
+requests, open match proposals, and scheduled sessions have been resolved.
+Mentorship relationships and sessions are not created or deleted by this
+workflow. Shared programme-scope writes and assignment ending use the
+existing transaction advisory lock to serialize these checks.
+Row-level deletion and `TRUNCATE` are rejected by separate database triggers.
+The application database role must not own this table or have DDL/trigger
+management privileges; keep it separate from the migration role and without
+`TRUNCATE` permission.
+
+The assignment migration's membership guard currently handles inserts and
+status updates, but not deletion from `programme_participants`. Before relying
+on the database to preserve accepted-assignment membership integrity, a
+separately reviewed future migration must extend that guard to reject deleting
+an active Mentor membership while a matching assignment is accepted, and add
+`DELETE` to the trigger events. Ending an accepted assignment remains the
+supported removal path: its existing trigger first changes the assignment to
+`ended` and marks the membership removed in the same transaction. Do not edit
+Migration 008 or change its checksum to make this correction. A disposable
+PostgreSQL integration test must verify that deleting the active membership is
+rejected while the assignment is accepted and that the normal ending workflow
+still removes membership access. No membership-delete operation is used by the
+current server repository; the application database role's actual `DELETE`
+privileges have not been independently verified.
+
+The migration runner wraps this file and its ledger entry in one transaction;
+a failed application rolls back the DDL and data changes. It has not been
+applied or tested against PostgreSQL. Before application, rollback is simply
+to leave the proposal unapplied. After real assignment data exists, do not
+drop the table or reverse membership changes: preserve history and use a
+reviewed forward migration, or archive records and separately approve any
+rollback plan.
+
+Archiving a programme does not end accepted Mentor assignments or remove
+their memberships. Staff assignment-management queries require an active
+programme; Mentors can still see the stored assignment, but cannot respond to
+a pending assignment while it is archived. Programme-specific discovery
+excludes archived programmes. Reactivating a programme restores those paths;
+no assignment state is changed automatically by archive/reactivation.
 
 The broader model for users, profiles, expertise, requests, relationships,
 sessions, goals, and progress is documented in
@@ -429,8 +484,8 @@ mocked results.
 ## Programme Staff implementation and verification — 2026-11-09
 
 The Staff dashboard, assigned-programme participant/profile views, read-only
-oversight, invitation acceptance, role restrictions, and operator provisioning
-are implemented locally. Migration 005 remains an unapplied proposal. The
+oversight, role restrictions, and operator participant assignment are
+implemented locally. Migration 005 remains an unapplied proposal. The
 migration runner dry-run listed it with SHA-256
 `6a78c93e70fad9aaef7b7c76b1c1d733f976c9a7fe183c1b03dcfc2a806a1c0d`; that
 only confirms the local migration inventory/checksum and is not PostgreSQL

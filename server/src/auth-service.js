@@ -76,26 +76,6 @@ function validateRegistration(input) {
   return { fullName, email, password, phone, role: input.role };
 }
 
-function validateStaffInvitationRegistration(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)
-    || Object.keys(input).some((key) => !['token', 'fullName', 'email', 'password', 'phone'].includes(key))) {
-    throw new HttpError(400, 'INVALID_INPUT', 'Enter valid programme invitation details.');
-  }
-  const token = typeof input.token === 'string' ? input.token : '';
-  const fullName = typeof input.fullName === 'string' ? input.fullName.trim() : '';
-  const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
-  const password = typeof input.password === 'string' ? input.password : '';
-  const phone = typeof input.phone === 'string' ? input.phone.trim() : '';
-  if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)
-    || fullName.length < 2 || fullName.length > 120
-    || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    || phone.length > 40) {
-    throw new HttpError(400, 'INVALID_INPUT', 'Check the invitation, name, email, password, and phone number.');
-  }
-  validatePassword(password);
-  return { token, fullName, email, password, phone };
-}
-
 function validateProfile(input, role) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new HttpError(400, 'INVALID_INPUT', 'Enter valid profile details.');
@@ -206,50 +186,6 @@ function createAuthService(repository, { sessionTtlHours = 24, imageService = nu
         }
         throw error;
       }
-      const profile = await repository.getProfile(user.id, user.role);
-      if (!profile) {
-        throw new HttpError(500, 'PROFILE_INCONSISTENT', 'The account profile could not be retrieved.');
-      }
-      return { token: session.token, expiresAt: session.expiresAt, user: publicUser(user), profile };
-    },
-
-    async consumeStaffInvitation(input) {
-      if (typeof repository.consumeStaffInvitation !== 'function') {
-        throw new HttpError(503, 'STAFF_PROVISIONING_UNAVAILABLE', 'Programme Staff invitations are not configured.');
-      }
-      const invite = validateStaffInvitationRegistration(input);
-      const id = randomUUID();
-      const session = newSession(id, sessionTtlHours);
-      let storedUser;
-      try {
-        storedUser = await repository.consumeStaffInvitation({
-          tokenHash: tokenDigest(invite.token),
-          email: invite.email,
-          user: {
-            id,
-            fullName: invite.fullName,
-            passwordHash: await hashPassword(invite.password),
-            phone: invite.phone,
-          },
-          session: session.record,
-        });
-      } catch (error) {
-        if (error.code === 'INVITATION_INVALID') {
-          throw new HttpError(400, 'INVITATION_INVALID', 'This invitation is invalid, expired, or already used.');
-        }
-        if (error.code === '23505' || error.code === 'ACCOUNT_EXISTS') {
-          throw new HttpError(409, 'ACCOUNT_EXISTS', 'An account could not be created with those details.');
-        }
-        throw safeAuthRepositoryError(error);
-      }
-      const user = {
-        id: storedUser.id,
-        fullName: storedUser.full_name,
-        email: storedUser.email,
-        phone: storedUser.phone,
-        role: storedUser.role,
-        accountStatus: storedUser.account_status,
-      };
       const profile = await repository.getProfile(user.id, user.role);
       if (!profile) {
         throw new HttpError(500, 'PROFILE_INCONSISTENT', 'The account profile could not be retrieved.');

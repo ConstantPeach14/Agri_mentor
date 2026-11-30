@@ -1,6 +1,14 @@
 const { randomUUID } = require('node:crypto');
 const { HttpError } = require('./http-error');
 
+function logProviderFailure(operation, error) {
+  const statusCode = Number.isInteger(error?.http_code) ? error.http_code : null;
+  const providerCode = typeof error?.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(error.code)
+    ? error.code
+    : null;
+  console.error(`Cloudinary ${operation} failed.`, { statusCode, providerCode });
+}
+
 function createCloudinaryImageService(env = process.env, cloudinary = require('cloudinary').v2) {
   const credentials = {
     cloud_name: env.CLOUDINARY_CLOUD_NAME?.trim(),
@@ -30,6 +38,7 @@ function createCloudinaryImageService(env = process.env, cloudinary = require('c
           allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
         }, (error, result) => {
           if (error || !result) {
+            logProviderFailure('upload', error);
             reject(new HttpError(502, 'IMAGE_UPLOAD_FAILED', 'The image could not be uploaded.'));
             return;
           }
@@ -49,6 +58,7 @@ function createCloudinaryImageService(env = process.env, cloudinary = require('c
       return new Promise((resolve, reject) => {
         cloudinary.uploader.destroy(publicId, { resource_type: 'image', invalidate: true }, (error, result) => {
           if (error || !result || !['ok', 'not found'].includes(result.result)) {
+            logProviderFailure('deletion', error);
             reject(new HttpError(502, 'IMAGE_DELETE_FAILED', 'The previous image could not be removed.'));
             return;
           }
